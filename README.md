@@ -13,6 +13,10 @@ that ports cleanly validates a slice of Carrottus GPU's API; every sample that
 API as of this writing) is a concrete, prioritized gap to close in `carrottus` itself — not a
 workaround to invent here.
 
+**Licence:** MIT (`LICENSE`), with Microsoft's notice kept beside Endqueue
+Labs': the samples are ports of Microsoft's MIT-licensed samples, and the
+model files (`occcity.bin`, `Dragon_LOD0.bin`) are theirs.
+
 ## Status
 
 | Sample | D3D12 source | Status |
