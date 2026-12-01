@@ -1,0 +1,4 @@
+# Variants run_all.sh runs: <name> <arguments>.
+hello --mode hello
+lighting --mode lighting
+procedural --mode procedural

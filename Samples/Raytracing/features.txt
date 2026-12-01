@@ -1,0 +1,4 @@
+# Features the sample requires, as crgpu_adapters names them: run_all.sh
+# expects it to run on an adapter reporting all of them, and to refuse
+# (exit 77) on one without.
+RAY_QUERY

@@ -1,0 +1,7 @@
+# GPU-assisted validation's notices of its own settings, allowed in
+# run_all.sh's gpuav mode only: <message ID> TAB <text the message holds>.
+# Written from Part 1's first GPU-AV run on RADV (Vulkan SDK 1.4.363.1,
+# 2026-11-30; prompts/crgpusamples_01_record.md). Never a VUID- or SYNC-
+# message; any addition is an entry in claude_made_decisions.md.
+VALIDATION-SETTINGS	Both GPU Assisted Validation and Normal Core Check Validation are enabled
+WARNING-Setting-Limit-Adjusted	Warning that validation is adjusting settings

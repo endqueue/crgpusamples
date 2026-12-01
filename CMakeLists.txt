@@ -32,7 +32,7 @@ endif()
 #         include(FetchContent)
 #         FetchContent_Declare(
 #             carrottus
-#             GIT_REPOSITORY https://github.com/vigatel2717/carrottus.git
+#             GIT_REPOSITORY <carrottus' public repository>
 #             GIT_TAG <pinned commit or tag>
 #         )
 #         FetchContent_MakeAvailable(carrottus)
@@ -52,23 +52,32 @@ find_package(SDL3 REQUIRED)
 # step, which carrottus's build names. After carrottus.
 include(cmake/crgpusamples_shader.cmake)
 
+# The framework every sample is moved onto (card S81): each sample keeps a
+# copy of Framework/, which configure checks against the one source.
+include(cmake/crgpusamples_sample.cmake)
+crgpusamples_check_framework()
+
+# The tools run_all.sh uses: imgcmp compares captures, crgpu_adapters lists
+# what each adapter has.
+add_subdirectory(Tools)
+
 add_subdirectory(Samples/HelloTriangle)
 add_subdirectory(Samples/HelloConstBuffers)
 add_subdirectory(Samples/HelloTexture)
-add_subdirectory(Samples/CrGPUExecuteIndirect)
+add_subdirectory(Samples/ExecuteIndirect)
 
-# Bindless descriptor indexing (CRGPU_EXT_BINDLESS_DESCRIPTOR_INDEXING) is
+# Bindless (CRGPU_EXT_BINDLESS) is
 # 0 on Metal -- it needs a MTLHeap-backed resource allocator CrGPU doesn't
 # have yet (see carrottus/CLAUDE.md). Calling any bindless function against a
 # Metal build is a compile/link error by design, so this sample is only
 # buildable against Vulkan/D3D12.
 if(NOT GRAPHICS_BACKEND STREQUAL "Metal")
-    add_subdirectory(Samples/CrGPUDynamicIndexing)
+    add_subdirectory(Samples/DynamicIndexing)
 endif()
 
 # Mesh shading (CRGPU_EXT_MESH_SHADING) is implemented on all three
 # backends, so this sample builds everywhere -- no guard needed.
-add_subdirectory(Samples/CrGPUMeshShaders)
+add_subdirectory(Samples/MeshletRender)
 
 # Bundles (CRGPU_EXT_BUNDLES) are 0 on Metal -- MTLCommandBuffer/
 # MTLRenderCommandEncoder are single-use, so there's no CPU-side reusable
@@ -77,7 +86,7 @@ add_subdirectory(Samples/CrGPUMeshShaders)
 # build is a compile/link error by design, so this sample is only buildable
 # against Vulkan/D3D12.
 if(NOT GRAPHICS_BACKEND STREQUAL "Metal")
-    add_subdirectory(Samples/CrGPUBundles)
+    add_subdirectory(Samples/Bundles)
 endif()
 
 # Depth bounds test (CRGPU_EXT_DEPTH_BOUNDS_TEST) is implemented on all
@@ -88,18 +97,18 @@ endif()
 # (crgpu_depth_bounds_capabilities::supported, gated to MTLGPUFamilyApple10
 # on Metal) is this sample's own concern, not a build-time one -- see
 # carrottus/include/crgpu.h.
-add_subdirectory(Samples/CrGPUDepthBoundsTest)
+add_subdirectory(Samples/DepthBoundsTest)
 
 # Heaps and placed resources have no CRGPU_EXT_* gate: all three backends
 # implement them, so this sample builds everywhere. A device whose heaps
 # can't be mapped (CRGPU_DEVICE_PROPERTIES::mappable_heaps false: a Mac
 # without Apple silicon) still runs it, with its staging buffer made on its
 # own instead of placed.
-add_subdirectory(Samples/CrGPUHeaps)
+add_subdirectory(Samples/SmallResources)
 
 # Ray queries (CRGPU_EXT_RAY_QUERY) are implemented on all three backends,
 # so this sample builds everywhere -- no guard needed. Whether a device can
 # trace is CRGPU_FEATURE_RAY_QUERY, the sample's own concern at run time
 # (it stops on an adapter without it), not a build-time one -- see
 # carrottus/include/crgpu.h.
-add_subdirectory(Samples/CrGPURayTracing)
+add_subdirectory(Samples/Raytracing)

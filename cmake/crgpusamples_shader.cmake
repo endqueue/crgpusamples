@@ -8,9 +8,9 @@
 # samples read:
 #
 # - <stem>.shader.h, written at configure time: includes the .inc files this
-#   platform builds and declares <stem>_shader, a crgpusamples_shader
-#   (../Samples/crgpusamples_shader.h) holding the entry point and the
-#   code in each format. A sample includes it and hands a module the format
+#   platform builds and declares <stem>_shader, a sample_shader (the
+#   sample's own copy of Framework/sample_shader.h) holding the entry point
+#   and the code in each format. A sample includes it and hands a module the format
 #   its adapter reports.
 
 include_guard(GLOBAL)
@@ -63,19 +63,27 @@ function(crgpusamples_add_shader target)
 
     # <stem>.shader.h, rewritten only when its text changes (configure_file
     # copies only a different file), so a reconfigure rebuilds nothing.
+    # Every sample is on the framework and reads its own copy of
+    # sample_shader.h (Framework/).
+    if(NOT EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/Framework/sample_shader.h)
+        message(FATAL_ERROR "${target}: no Framework/sample_shader.h (run ./sync_framework.sh ${target})")
+    endif()
+    set(shader_header sample_shader.h)
+    set(shader_type sample_shader)
+    set(shader_include_dir ${CMAKE_CURRENT_SOURCE_DIR}/Framework)
     string(TOUPPER "${entry}" guard)
     file(WRITE ${out_dir}/${entry}.shader.h.tmp
         "// Written at configure time by cmake/crgpusamples_shader.cmake from\n"
         "// ${ARG_SOURCE}: not by hand.\n"
         "#ifndef ${guard}_SHADER_H\n"
         "#define ${guard}_SHADER_H\n\n"
-        "#include \"crgpusamples_shader.h\"\n"
+        "#include \"${shader_header}\"\n"
         "${includes}\n"
-        "static const crgpusamples_shader ${entry}_shader = {\n"
+        "static const ${shader_type} ${entry}_shader = {\n"
         "    \"${entry}\", ${entry}_spirv, ${entry}_spirv_size, ${dxil}, ${metallib}};\n\n"
         "#endif\n")
     configure_file(${out_dir}/${entry}.shader.h.tmp ${out_dir}/${entry}.shader.h COPYONLY)
 
     target_sources(${target} PRIVATE ${outputs})
-    target_include_directories(${target} PRIVATE ${out_dir} ${CRGPUSAMPLES_DIR}/Samples)
+    target_include_directories(${target} PRIVATE ${out_dir} ${shader_include_dir})
 endfunction()

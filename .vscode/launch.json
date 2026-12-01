@@ -27,12 +27,12 @@
             "cwd": "${command:cmake.launchTargetDirectory}"
         },
         {
-            "name": "Debug CrGPUDepthBoundsTest (macOS)",
+            "name": "Debug DepthBoundsTest (macOS)",
             "type": "lldb",
             "request": "launch",
-            "program": "${workspaceFolder}/build-macos-metal/Samples/CrGPUDepthBoundsTest/CrGPUDepthBoundsTest",
+            "program": "${workspaceFolder}/build-macos-metal/Samples/DepthBoundsTest/Debug/DepthBoundsTest",
             "args": [],
-            "cwd": "${workspaceFolder}/build-macos-metal/Samples/CrGPUDepthBoundsTest"
+            "cwd": "${workspaceFolder}/build-macos-metal/Samples/DepthBoundsTest/Debug"
         }
     ]
 }

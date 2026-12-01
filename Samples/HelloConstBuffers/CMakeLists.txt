@@ -1,5 +1,6 @@
-add_executable(HelloConstBuffers main.c)
-target_link_libraries(HelloConstBuffers PRIVATE carrottus SDL3::SDL3)
+# On the framework: main.c and the sample's own copy of Framework/
+# (../../cmake/crgpusamples_sample.cmake).
+crgpusamples_add_sample(HelloConstBuffers main.c)
 
 # Shaders are Slang, built at build time into the adapter's own format
 # (SPIR-V, DXIL on Windows, a .metallib on Apple platforms) and embedded
@@ -7,9 +8,3 @@ target_link_libraries(HelloConstBuffers PRIVATE carrottus SDL3::SDL3)
 # ../../cmake/crgpusamples_shader.cmake.
 crgpusamples_add_shader(HelloConstBuffers SOURCE shaders/scene_vert.slang DXIL_PROFILE vs_6_0)
 crgpusamples_add_shader(HelloConstBuffers SOURCE shaders/scene_frag.slang DXIL_PROFILE ps_6_0)
-
-if(WIN32)
-    add_custom_command(TARGET HelloConstBuffers POST_BUILD
-            COMMAND ${CMAKE_COMMAND} -E copy_if_different
-            "$<TARGET_FILE:SDL3::SDL3>" "$<TARGET_FILE_DIR:HelloConstBuffers>")
-endif()

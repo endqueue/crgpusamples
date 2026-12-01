@@ -1,0 +1,6 @@
+# Time limits run_all.sh gives each run of this sample, in seconds, by mode:
+# about three times the slowest measured run (RX 7800 XT, RADV, Mesa 25.3.6,
+# 300 frames, 2026-11-30), at least 10 s; see ../../run_all.sh.
+gpuav 10	# measured 0.34 s
+sync 10	# measured 0.24 s
+validation 10	# measured 0.23 s

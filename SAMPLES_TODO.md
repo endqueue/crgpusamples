@@ -1,6 +1,6 @@
 # crgpusamples: assessment and roadmap
 
-Written 2026-11-30 on NatesFedoraDesktop (Fedora 43, RX 7800 XT on RADV),
+Written 2026-11-30 on the build desktop (Fedora 43, RX 7800 XT on RADV),
 at the user's request: an overall assessment of crgpusamples against
 Microsoft's `DirectX-Graphics-Samples`, and a roadmap toward its maturity,
 before any code. The open questions are at the end; the session prompt
@@ -117,6 +117,9 @@ Each deviation in the README that is a Carrottus gap, not a choice:
   Depth pre-passes and shadow maps need both.
 - **No static samplers, no border colour:** HelloTexture.
 - **No combined image sampler on Metal:** HelloTexture splits them.
+  *Stale: fixed in carrottus since 2026-10-22; HelloTexture may go back to
+  the original's combined image sampler (not done: its picture is the
+  same either way).*
 - **No GPU-written draw count** (`vkCmdDrawIndirectCount`, ExecuteIndirect's
   count buffer; an indirect command buffer on Metal): ExecuteIndirect draws
   culled triangles as empty draws.
@@ -162,7 +165,7 @@ Where Microsoft's samples are ahead, sample for sample:
    a reference image within a tolerance, runnable by `nightly.sh` and CI.
 7. **Doesn't build standalone.** A public repository whose `CMakeLists.txt`
    needs `../carrottus` (the FetchContent path is commented out, naming
-   `vigatel2717/carrottus`). Fine until carrottus is tagged; then pin it as
+   no repository yet). Fine until carrottus is tagged; then pin it as
    trellis and latran pin theirs.
 8. **Stale text.** The README says clip space is Vulkan's +Y down in one
    section and +Y up in another (`crgpu.h`: +Y up); `CMakeLists.txt` names
@@ -170,11 +173,33 @@ Where Microsoft's samples are ahead, sample for sample:
    `hello_triangle_vulkan_out.log`, committed 2026-09-14, is an old log
    with a validation error; MeshShaders' culling note waits on a device
    with mesh shading, which this desktop is.
+   *Fixed 2026-11-30 (`prompts/crgpusamples_01_record.md`): the README
+   rewritten short with a README a sample and the run logs in `RUNS.md`;
+   the macro's name (Part 2a); the log removed; MeshletRender's culling
+   checked on RADV, right as it was (Part 2a).*
 9. **Names.** `Hello*` and `CrGPU*` side by side; the originals' names
    (`D3D12Bundles`) mapped to neither consistently.
 10. **No conventions check.** The samples aren't among the six libraries
     `check.sh` reads. As the reference for callers they should model
     `CONVENTIONS.md`'s C API use (no hidden choice, every result checked).
+
+### Found taking the references (2026-11-30)
+
+Each sample's capture on RADV was compared with Microsoft's screenshot.
+Fixed then: HelloTriangle and HelloConstBuffers had their own vertices
+and a near-black clear (the original's vertices, scaled by the aspect, and
+its dark blue now); ExecuteIndirect's clear was 0.02, 0.04 for 0.2, 0.4;
+Bundles' cities stood 16 apart, not the original's 8 (overlapping, each
+raised 0.02 against z-fighting). Still to bring closer, none a Carrottus
+gap:
+
+- **Bundles**: the original alternates two pipelines from draw to draw
+  (its second pixel shader tints the buildings green), so its bundle
+  records pipeline changes, and shades the city's texture with lighting;
+  ours draws flat colours with one pipeline.
+- **ExecuteIndirect**: 256 triangles, not 1,024, to keep the triangles'
+  uniform buffer within Vulkan's guaranteed 16 KiB; a storage buffer, as
+  the original's structured buffer, would carry 1,024.
 
 ## Roadmap
 

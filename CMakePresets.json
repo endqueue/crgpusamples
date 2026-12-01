@@ -44,6 +44,102 @@
         "CMAKE_EXPORT_COMPILE_COMMANDS": "ON",
         "CMAKE_CONFIGURATION_TYPES": "Debug;Release;RelWithDebInfo"
       }
+    },
+    {
+      "name": "sanitize-asan",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Debug",
+        "CMAKE_C_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer",
+        "CMAKE_CXX_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=address,undefined",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=address,undefined",
+        "CMAKE_MODULE_LINKER_FLAGS": "-fsanitize=address,undefined"
+      }
+    },
+    {
+      "name": "sanitize-tsan",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Debug",
+        "CMAKE_C_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
+        "CMAKE_CXX_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer",
+        "CMAKE_EXE_LINKER_FLAGS": "-fsanitize=thread",
+        "CMAKE_SHARED_LINKER_FLAGS": "-fsanitize=thread",
+        "CMAKE_MODULE_LINKER_FLAGS": "-fsanitize=thread"
+      }
+    },
+    {
+      "name": "macos-metal-asan",
+      "displayName": "CrGPU Samples macOS ASan+UBSan",
+      "inherits": [
+        "sanitize-asan",
+        "macos-metal"
+      ],
+      "binaryDir": "${sourceDir}/build-macos-metal-asan",
+      "cacheVariables": {
+        "CMAKE_OBJC_FLAGS": "-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+      }
+    },
+    {
+      "name": "macos-metal-tsan",
+      "displayName": "CrGPU Samples macOS TSan",
+      "inherits": [
+        "sanitize-tsan",
+        "macos-metal"
+      ],
+      "binaryDir": "${sourceDir}/build-macos-metal-tsan",
+      "cacheVariables": {
+        "CMAKE_OBJC_FLAGS": "-fsanitize=thread -fno-omit-frame-pointer"
+      }
+    },
+    {
+      "name": "linux-vulkan-asan",
+      "displayName": "CrGPU Samples Linux ASan+UBSan",
+      "inherits": [
+        "sanitize-asan",
+        "linux-vulkan"
+      ],
+      "binaryDir": "${sourceDir}/build-linux-vulkan-asan"
+    },
+    {
+      "name": "linux-vulkan-tsan",
+      "displayName": "CrGPU Samples Linux TSan",
+      "inherits": [
+        "sanitize-tsan",
+        "linux-vulkan"
+      ],
+      "binaryDir": "${sourceDir}/build-linux-vulkan-tsan"
+    },
+    {
+      "name": "windows-sanitize-asan",
+      "hidden": true,
+      "cacheVariables": {
+        "CMAKE_CONFIGURATION_TYPES": "Debug",
+        "CMAKE_C_FLAGS_DEBUG": "/Ob0 /Od /fsanitize=address",
+        "CMAKE_CXX_FLAGS_DEBUG": "/Ob0 /Od /fsanitize=address",
+        "CMAKE_EXE_LINKER_FLAGS_DEBUG": "/debug /INCREMENTAL:NO",
+        "CMAKE_SHARED_LINKER_FLAGS_DEBUG": "/debug /INCREMENTAL:NO",
+        "CMAKE_MODULE_LINKER_FLAGS_DEBUG": "/debug /INCREMENTAL:NO"
+      }
+    },
+    {
+      "name": "windows-d3d12-asan",
+      "displayName": "CrGPU Samples Windows D3D12 ASan",
+      "inherits": [
+        "windows-sanitize-asan",
+        "windows-d3d12"
+      ],
+      "binaryDir": "${sourceDir}/build-windows-d3d12-asan"
+    },
+    {
+      "name": "windows-vulkan-asan",
+      "displayName": "CrGPU Samples Windows Vulkan ASan",
+      "inherits": [
+        "windows-sanitize-asan",
+        "windows-vulkan"
+      ],
+      "binaryDir": "${sourceDir}/build-windows-vulkan-asan"
     }
   ],
   "buildPresets": [
@@ -118,6 +214,42 @@
       "displayName": "CrGPU Samples macOS Metal (RelWithDebInfo)",
       "configurePreset": "macos-metal",
       "configuration": "RelWithDebInfo"
+    },
+    {
+      "name": "macos-metal-asan-debug",
+      "displayName": "CrGPU Samples macOS ASan+UBSan (Debug)",
+      "configurePreset": "macos-metal-asan",
+      "configuration": "Debug"
+    },
+    {
+      "name": "macos-metal-tsan-debug",
+      "displayName": "CrGPU Samples macOS TSan (Debug)",
+      "configurePreset": "macos-metal-tsan",
+      "configuration": "Debug"
+    },
+    {
+      "name": "linux-vulkan-asan-debug",
+      "displayName": "CrGPU Samples Linux ASan+UBSan (Debug)",
+      "configurePreset": "linux-vulkan-asan",
+      "configuration": "Debug"
+    },
+    {
+      "name": "linux-vulkan-tsan-debug",
+      "displayName": "CrGPU Samples Linux TSan (Debug)",
+      "configurePreset": "linux-vulkan-tsan",
+      "configuration": "Debug"
+    },
+    {
+      "name": "windows-d3d12-asan-debug",
+      "displayName": "CrGPU Samples Windows D3D12 ASan (Debug)",
+      "configurePreset": "windows-d3d12-asan",
+      "configuration": "Debug"
+    },
+    {
+      "name": "windows-vulkan-asan-debug",
+      "displayName": "CrGPU Samples Windows Vulkan ASan (Debug)",
+      "configurePreset": "windows-vulkan-asan",
+      "configuration": "Debug"
     }
   ]
 }

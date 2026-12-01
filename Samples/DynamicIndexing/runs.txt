@@ -1,0 +1,3 @@
+# Variants run_all.sh runs: <name> <arguments>.
+default
+cpu-decode --decode-bc1-on-cpu
