@@ -34,6 +34,14 @@
 // sample_frame::index.
 #define SAMPLE_MAX_FRAMES_IN_FLIGHT 3
 
+// The most semaphores of its own a frame's submission waits on, and signals
+// (sample_frame::wait_semaphores, ::signal_semaphores).
+#define SAMPLE_MAX_FRAME_SEMAPHORES 4
+
+// The most command lists of its own a frame submits before its own list
+// (sample_frame::lists_before).
+#define SAMPLE_MAX_FRAME_LISTS 16
+
 // What a sample's process exits with.
 #define SAMPLE_EXIT_SUCCESS 0
 // A failure: a Carrottus call refused, a file missing, a check failed.
@@ -79,6 +87,28 @@ typedef struct sample_frame {
 	// framework moves it from there to PRESENT_SRC (through TRANSFER_SRC on a
 	// frame it captures).
 	CRGPU_IMAGE_LAYOUT back_buffer_layout;
+	// The value this frame's submission signals sample_frame_fence() to once
+	// it has run: what another thread of the sample waits for before it
+	// writes something this frame reads.
+	uint64_t fence_value;
+	// Semaphores of the sample's own the frame's submission waits on (each
+	// at its stage mask, a CRGPU_PIPELINE_STAGE mask) and signals, beside
+	// the swap chain's: work the sample submitted to another queue that this
+	// frame reads, or that waits for this frame. Set by render; none by
+	// default. Each one signalled is waited on once, as binary semaphores
+	// are.
+	crgpu_semaphore wait_semaphores[SAMPLE_MAX_FRAME_SEMAPHORES];
+	uint32_t wait_stage_masks[SAMPLE_MAX_FRAME_SEMAPHORES];
+	uint32_t wait_semaphore_count;
+	crgpu_semaphore signal_semaphores[SAMPLE_MAX_FRAME_SEMAPHORES];
+	uint32_t signal_semaphore_count;
+	// Command lists of the sample's own, closed, submitted in this order
+	// before `cmd` in the frame's one submission (so after the swap chain's
+	// image is acquired, and before the framework's last barriers on the
+	// back buffer, which it records into `cmd`): what a sample records on
+	// threads of its own. Set by render; none by default.
+	crgpu_command_list lists_before[SAMPLE_MAX_FRAME_LISTS];
+	uint32_t list_before_count;
 } sample_frame;
 
 // What a sample is, given to sample_run. Zero what doesn't apply.
@@ -164,6 +194,10 @@ crgpu_adapter sample_adapter(const sample_app *app);
 crgpu_device sample_device(const sample_app *app);
 // The direct queue every frame is submitted to.
 crgpu_command_queue sample_direct_queue(const sample_app *app);
+// The fence every frame's submission signals, to sample_frame::fence_value.
+// Another thread of the sample may wait on it (crgpu_fence_wait allows that);
+// it is the framework's, never signalled by the sample.
+crgpu_fence sample_frame_fence(const sample_app *app);
 // The adapter's properties, read once.
 const CRGPU_ADAPTER_PROPERTIES *sample_adapter_properties(const sample_app *app);
 // The features the device was created with: the required ones and the
@@ -182,8 +216,17 @@ uint32_t sample_frames_in_flight(const sample_app *app);
 // step, no input).
 bool sample_is_deterministic(const sample_app *app);
 // Toggles borderless fullscreen (SDL's desktop mode); Alt+Enter does it,
-// and a sample whose original takes Space calls it too.
+// and a sample whose original takes Space calls it too. In a deterministic
+// run it waits for the compositor to apply it (SDL_SyncWindow), so the
+// frames after it are drawn at the new size.
 void sample_toggle_fullscreen(sample_app *app);
+// Pushes a key press and release into the window's own event queue
+// (SDL_PushEvent), marked as scripted, so a sample can test its keys
+// unattended: a deterministic run ignores every real key, but not these,
+// which reach the framework's keys (Escape, Alt+Enter) and the sample's
+// `key` callback as a real key would, at the next frame's events. Nothing
+// is sent to any other window. False, printed, if SDL refused the event.
+bool sample_push_scripted_key(sample_app *app, SDL_Keycode key, SDL_Keymod mod);
 // Sets a line shown in the title after the sample's name and the frames a
 // second; NULL for none. Copied.
 void sample_set_title_detail(sample_app *app, const char *detail);

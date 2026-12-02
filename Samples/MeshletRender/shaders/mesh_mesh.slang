@@ -37,9 +37,13 @@ struct Globals {
 
 [[vk::binding(0, 1)]] ConstantBuffer<Globals> globals : register(b0, space1);
 
+// meshlet_offset is the subset's first meshlet; first_meshlet is this
+// dispatch's first within the subset (a subset is dispatched 1024 groups at
+// a time, crgpu_command_list_dispatch_mesh's most).
 struct PushConstants {
 	uint index_bytes;
 	uint meshlet_offset;
+	uint first_meshlet;
 };
 
 [[vk::push_constant]] ConstantBuffer<PushConstants> pc : register(b0, space4);
@@ -100,7 +104,8 @@ void mesh_mesh(
 	uint gtid : SV_GroupIndex,
 	OutputVertices<VertexOutput, MAX_VERTICES> out_vertices,
 	OutputIndices<uint3, MAX_PRIMITIVES> out_triangles) {
-	uint gid = group_id.x;
+	// The meshlet's index within its subset, as the original's group id.
+	uint gid = pc.first_meshlet + group_id.x;
 
 	Meshlet m = get_meshlet(pc.meshlet_offset + gid);
 

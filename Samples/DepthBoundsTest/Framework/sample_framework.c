@@ -18,6 +18,9 @@
 #define SAMPLE_MAX_FRAMES 1000000000ul
 // --window's largest side.
 #define SAMPLE_MAX_WINDOW_SIDE 16384ul
+// The keyboard a scripted key names (sample_push_scripted_key): SDL numbers
+// real keyboards from 1 upwards, one each, so no keyboard has this id.
+#define SAMPLE_SCRIPTED_KEYBOARD ((SDL_KeyboardID) 0x5C819EDu)
 
 struct sample_app {
 	const sample_desc *desc;
@@ -233,6 +236,7 @@ crgpu_instance sample_instance(const sample_app *app) { return app->instance; }
 crgpu_adapter sample_adapter(const sample_app *app) { return app->adapter; }
 crgpu_device sample_device(const sample_app *app) { return app->device; }
 crgpu_command_queue sample_direct_queue(const sample_app *app) { return app->direct_queue; }
+crgpu_fence sample_frame_fence(const sample_app *app) { return app->fence; }
 const CRGPU_ADAPTER_PROPERTIES *sample_adapter_properties(const sample_app *app) { return &app->adapter_properties; }
 CRGPU_SHADER_FORMAT sample_shader_format(const sample_app *app) { return app->shader_format; }
 CRGPU_FEATURES sample_device_features(const sample_app *app) { return app->device_features; }
@@ -254,8 +258,35 @@ void sample_toggle_fullscreen(sample_app *app) {
 	// Borderless fullscreen: SDL's desktop mode (a NULL display mode), which
 	// keeps the desktop's resolution. Exclusive fullscreen is DXGI's alone.
 	app->fullscreen = !app->fullscreen;
-	if (!SDL_SetWindowFullscreen(app->window, app->fullscreen))
+	if (!SDL_SetWindowFullscreen(app->window, app->fullscreen)) {
 		fprintf(stderr, "SDL_SetWindowFullscreen failed: %s\n", SDL_GetError());
+		return;
+	}
+	// A deterministic run's next frames are drawn at the size the toggle
+	// gives, not at whichever size the compositor reached by then.
+	if (sample_is_deterministic(app) && !SDL_SyncWindow(app->window))
+		fprintf(stderr, "SDL_SyncWindow timed out after the fullscreen toggle\n");
+}
+
+bool sample_push_scripted_key(sample_app *app, SDL_Keycode key, SDL_Keymod mod) {
+	for (int down = 1; down >= 0; --down) {
+		SDL_Event event;
+		memset(&event, 0, sizeof(event));
+		event.type          = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
+		event.key.timestamp = SDL_GetTicksNS();
+		event.key.windowID  = SDL_GetWindowID(app->window);
+		event.key.which     = SAMPLE_SCRIPTED_KEYBOARD;
+		event.key.scancode  = SDL_GetScancodeFromKey(key, NULL);
+		event.key.key       = key;
+		event.key.mod       = mod;
+		event.key.down      = down != 0;
+		event.key.repeat    = false;
+		if (!SDL_PushEvent(&event)) {
+			fprintf(stderr, "SDL_PushEvent (a scripted key) failed: %s\n", SDL_GetError());
+			return false;
+		}
+	}
+	return true;
 }
 
 crgpu_shader_module sample_create_shader_module(sample_app *app, const sample_shader *shader, CRGPU_SHADER_STAGE stage, uint32_t workgroup_x,
@@ -530,8 +561,9 @@ static void handle_event(sample_app *app, const SDL_Event *event) {
 		break;
 	case SDL_EVENT_KEY_DOWN:
 	case SDL_EVENT_KEY_UP:
-		// Input is none in a deterministic run.
-		if (sample_is_deterministic(app))
+		// Input is none in a deterministic run, but a sample's own scripted
+		// keys (sample_push_scripted_key).
+		if (sample_is_deterministic(app) && event->key.which != SAMPLE_SCRIPTED_KEYBOARD)
 			break;
 		if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
 			if (event->key.key == SDLK_ESCAPE) {
@@ -690,6 +722,7 @@ static frame_status render_frame(sample_app *app, double time, double delta, con
 	    .width              = app->width,
 	    .height             = app->height,
 	    .back_buffer_layout = CRGPU_IMAGE_LAYOUT_UNDEFINED,
+	    .fence_value        = app->fence_value + 1,
 	};
 	if (!app->callbacks->render(app, app->user, &frame)) {
 		crgpu_command_list_end(frame.cmd);
@@ -708,14 +741,30 @@ static frame_status render_frame(sample_app *app, double time, double delta, con
 	}
 	crgpu_command_list_end(frame.cmd);
 
-	crgpu_command_list lists[1] = {frame.cmd};
+	if (frame.wait_semaphore_count > SAMPLE_MAX_FRAME_SEMAPHORES || frame.signal_semaphore_count > SAMPLE_MAX_FRAME_SEMAPHORES ||
+	    frame.list_before_count > SAMPLE_MAX_FRAME_LISTS) {
+		fprintf(stderr, "render named more than %u semaphores to wait on or signal, or more than %u lists\n", SAMPLE_MAX_FRAME_SEMAPHORES,
+		        SAMPLE_MAX_FRAME_LISTS);
+		crgpu_buffer_destroy(readback);
+		return FRAME_FAILED;
+	}
+	// The sample's own lists, then the frame's.
+	crgpu_command_list lists[SAMPLE_MAX_FRAME_LISTS + 1];
+	for (uint32_t i = 0; i < frame.list_before_count; ++i)
+		lists[i] = frame.lists_before[i];
+	lists[frame.list_before_count] = frame.cmd;
 	const crgpu_submit_desc submit = {
-	    .base               = {CR_STRUCT_TYPE_GPU_SUBMIT_DESC, NULL},
-	    .cmd_lists          = lists,
-	    .cmd_list_count     = 1,
-	    .signal_fence       = app->fence,
-	    .signal_fence_value = app->fence_value + 1,
-	    .swap_chain         = app->swap_chain,
+	    .base                   = {CR_STRUCT_TYPE_GPU_SUBMIT_DESC, NULL},
+	    .cmd_lists              = lists,
+	    .cmd_list_count         = frame.list_before_count + 1,
+	    .wait_semaphores        = frame.wait_semaphore_count ? frame.wait_semaphores : NULL,
+	    .wait_semaphore_count   = frame.wait_semaphore_count,
+	    .wait_stage_masks       = frame.wait_semaphore_count ? frame.wait_stage_masks : NULL,
+	    .signal_semaphores      = frame.signal_semaphore_count ? frame.signal_semaphores : NULL,
+	    .signal_semaphore_count = frame.signal_semaphore_count,
+	    .signal_fence           = app->fence,
+	    .signal_fence_value     = app->fence_value + 1,
+	    .swap_chain             = app->swap_chain,
 	};
 	result = crgpu_command_queue_submit(app->direct_queue, &submit);
 	if (CR_FAILED(result)) {

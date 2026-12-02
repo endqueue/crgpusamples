@@ -3,7 +3,7 @@
 // over the samples' framework (Framework/: the window, the device, the swap
 // chain, frames in flight, the camera) - see ../../README.md. A
 // CITY_ROW_COUNT x CITY_COLUMN_COUNT grid of the "occcity" building mesh
-// (the asset DynamicIndexing uses), each with its own constant buffer. What
+// (the asset DynamicIndexing uses), each with its own constants. What
 // it shows is two ways of getting the same 30 draws to the GPU every frame:
 //
 //   - Bundles (the default): the whole bind-and-draw sequence is recorded
@@ -21,8 +21,13 @@
 // build there.
 //
 // As the original keeps a frame resource a frame in flight, each holding its
-// constant buffers and its own bundle, this keeps a constant buffer, 30
-// descriptor sets and a bundle a frame slot.
+// constant buffers and its own bundle, this keeps a constant buffer, one
+// descriptor set and a bundle a frame slot. Where the original makes a
+// constant buffer view a building, each building's constants here are a
+// slice of its frame's one buffer, and every draw binds the frame's one set
+// at its slice's offset (a dynamic uniform buffer, card A3:
+// crgpu_command_list_bind_graphics_descriptor_sets_dynamic). The offsets
+// are recorded into the bundle once, as the original's views are.
 //
 // One deviation: no diffuse texture and material grid (DynamicIndexing's
 // subject). Each building gets a fixed colour from an HSL ramp in its
@@ -69,9 +74,10 @@
 #define INDEX_DATA_SIZE 74568u
 #define VERTEX_STRIDE 44u
 
-// Where each building's constants start in its frame's buffer: D3D12's
-// constant buffer alignment, harmless on the others.
-#define CBV_STRIDE 256u
+// Each building's constants are a slice of its frame's buffer,
+// Bundles::cbv_stride apart: their size rounded up to the adapter's uniform
+// offset alignment (256 on D3D12; RADV's is 4), as every dynamic offset
+// must be a multiple of it.
 
 #define CRGPU_ASPECT_DEPTH_BIT 0x00000002u
 
@@ -118,8 +124,8 @@ static void hsl_to_rgb_f(float h, float s, float l, float out[3]) {
 }
 
 // Records the fixed sequence every building's draw needs: bind the pipeline,
-// vertex/index buffers, then per building bind its CBV descriptor set and
-// draw. Called exactly once, into the bundle, in bundle mode; called every
+// vertex/index buffers, then per building bind the frame's set at the
+// building's offset and draw. Called exactly once, into the bundle, in bundle mode; called every
 // frame, into the direct command list, in direct mode -- see the file
 // comment above.
 //
@@ -129,22 +135,29 @@ static void hsl_to_rgb_f(float h, float s, float l, float out[3]) {
 // once per frame instead, before either executing the bundle or calling
 // this function directly. A Vulkan secondary buffer inherits neither, so
 // the bundle is also given them in its crgpu_bundle_inheritance_desc.
-static void record_city_draws(
+static bool record_city_draws(
     crgpu_command_list target,
     crgpu_graphics_pipeline pipeline,
     crgpu_buffer_view vertex_buffer_view,
     crgpu_buffer_view index_buffer_view,
     uint32_t index_count,
-    crgpu_descriptor_set object_sets[CITY_OBJECT_COUNT]) {
+    crgpu_descriptor_set frame_set,
+    uint32_t cbv_stride) {
 	crgpu_command_list_bind_graphics_pipeline(target, pipeline);
 
 	crgpu_command_list_set_vertex_buffers(target, 0, 1, &vertex_buffer_view);
 	crgpu_command_list_set_index_buffer(target, index_buffer_view);
 
 	for (uint32_t i = 0; i < CITY_OBJECT_COUNT; i++) {
-		crgpu_command_list_bind_graphics_descriptor_sets(target, pipeline, 0, &object_sets[i], 1);
+		const uint32_t offset = i * cbv_stride;
+		const CR_RESULT bound = crgpu_command_list_bind_graphics_descriptor_sets_dynamic(target, pipeline, 0, &frame_set, 1, &offset, 1);
+		if (CR_FAILED(bound)) {
+			fprintf(stderr, "crgpu_command_list_bind_graphics_descriptor_sets_dynamic: %s\n", cr_result_str(bound));
+			return false;
+		}
 		crgpu_command_list_draw_indexed(target, index_count, 0, 0);
 	}
+	return true;
 }
 
 typedef struct Bundles {
@@ -160,7 +173,8 @@ typedef struct Bundles {
 	crgpu_descriptor_set_layout cbv_layout;
 	crgpu_descriptor_pool cbv_pool;
 	sample_per_frame_buffer cbv_buffers;
-	crgpu_descriptor_set object_sets[SAMPLE_MAX_FRAMES_IN_FLIGHT][CITY_OBJECT_COUNT];
+	uint32_t cbv_stride;
+	crgpu_descriptor_set frame_sets[SAMPLE_MAX_FRAMES_IN_FLIGHT];
 	crgpu_shader_module vertex_module;
 	crgpu_shader_module fragment_module;
 	crgpu_graphics_pipeline pipeline;
@@ -287,8 +301,11 @@ static bool record_bundles(sample_app *app, Bundles *s, uint32_t width, uint32_t
 			}
 		}
 		crgpu_command_list_begin_bundle(s->bundles[f], &inheritance);
-		record_city_draws(s->bundles[f], s->pipeline, s->vertex_buffer_view, s->index_buffer_view, s->index_count, s->object_sets[f]);
+		const bool recorded =
+		    record_city_draws(s->bundles[f], s->pipeline, s->vertex_buffer_view, s->index_buffer_view, s->index_count, s->frame_sets[f], s->cbv_stride);
 		crgpu_command_list_end(s->bundles[f]);
+		if (!recorded)
+			return false;
 	}
 	return true;
 }
@@ -338,11 +355,13 @@ static bool bundles_init(sample_app *app, void *user) {
 	}
 	s->index_count = INDEX_DATA_SIZE / 4;
 
-	// Each building's constants: a slice of its frame's buffer and a
-	// descriptor set naming it, a frame slot each.
+	// Each building's constants: a slice of its frame's buffer, reached by
+	// the frame's one set at the slice's offset (a dynamic uniform buffer).
+	const uint32_t alignment = sample_adapter_properties(app)->uniform_buffer_offset_alignment;
+	s->cbv_stride            = (uint32_t) ((sizeof(ObjectCB) + alignment - 1) / alignment * alignment);
 	const crgpu_descriptor_set_layout_desc cbv_layout_desc = {
 	    .base          = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_SET_LAYOUT_DESC, NULL},
-	    .bindings      = {{.binding = 0, .descriptor_type = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .count = 1, .stage_flags = CRGPU_SHADER_STAGE_VERTEX}},
+	    .bindings      = {{.binding = 0, .descriptor_type = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .count = 1, .stage_flags = CRGPU_SHADER_STAGE_VERTEX}},
 	    .binding_count = 1,
 	};
 	result = crgpu_descriptor_set_layout_create(device, &cbv_layout_desc, &s->cbv_layout);
@@ -352,8 +371,8 @@ static bool bundles_init(sample_app *app, void *user) {
 	}
 	const crgpu_descriptor_pool_desc cbv_pool_desc = {
 	    .base            = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_POOL_DESC, NULL},
-	    .max_sets        = CITY_OBJECT_COUNT * frames,
-	    .pool_sizes      = {{.descriptor_type = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .count = CITY_OBJECT_COUNT * frames}},
+	    .max_sets        = frames,
+	    .pool_sizes      = {{.descriptor_type = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .count = frames}},
 	    .pool_size_count = 1,
 	};
 	result = crgpu_descriptor_pool_create(device, &cbv_pool_desc, &s->cbv_pool);
@@ -361,8 +380,33 @@ static bool bundles_init(sample_app *app, void *user) {
 		fprintf(stderr, "crgpu_descriptor_pool_create: %s\n", cr_result_str(result));
 		return false;
 	}
-	if (!sample_per_frame_buffer_create(app, CRGPU_BUFFER_USAGE_UNIFORM, (uint64_t) CBV_STRIDE * CITY_OBJECT_COUNT, "object constants", &s->cbv_buffers))
+	if (!sample_per_frame_buffer_create(app, CRGPU_BUFFER_USAGE_UNIFORM, (uint64_t) s->cbv_stride * CITY_OBJECT_COUNT, "object constants", &s->cbv_buffers))
 		return false;
+	for (uint32_t f = 0; f < frames; ++f) {
+		const crgpu_descriptor_set_desc set_desc = {
+		    .base        = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_SET_DESC, NULL},
+		    .pool        = s->cbv_pool,
+		    .set_layouts = {s->cbv_layout},
+		    .set_count   = 1,
+		};
+		result = crgpu_descriptor_set_create(device, &set_desc, &s->frame_sets[f]);
+		if (CR_FAILED(result)) {
+			fprintf(stderr, "crgpu_descriptor_set_create: %s\n", cr_result_str(result));
+			return false;
+		}
+		// The binding reads one building's constants; each draw's offset
+		// says whose.
+		const crgpu_descriptor_buffer_info buffer_info = {.buffer = s->cbv_buffers.buffers[f], .offset = 0, .range = sizeof(ObjectCB)};
+		const crgpu_write_descriptor_set write         = {
+		    .base             = {CR_STRUCT_TYPE_GPU_WRITE_DESCRIPTOR_SET, NULL},
+		    .dst_set          = s->frame_sets[f],
+		    .dst_binding      = 0,
+		    .descriptor_count = 1,
+		    .descriptor_type  = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+		    .buffer_info      = &buffer_info,
+		};
+		crgpu_device_update_descriptor_sets(device, &write, 1);
+	}
 	for (uint32_t row = 0; row < CITY_ROW_COUNT; row++) {
 		for (uint32_t col = 0; col < CITY_COLUMN_COUNT; col++) {
 			const uint32_t i = row * CITY_COLUMN_COUNT + col;
@@ -372,33 +416,12 @@ static bool bundles_init(sample_app *app, void *user) {
 			float color[3];
 			hsl_to_rgb_f((float) i / (float) CITY_OBJECT_COUNT, 0.6f, 0.55f, color);
 			for (uint32_t f = 0; f < frames; ++f) {
-				const crgpu_descriptor_set_desc set_desc = {
-				    .base        = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_SET_DESC, NULL},
-				    .pool        = s->cbv_pool,
-				    .set_layouts = {s->cbv_layout},
-				    .set_count   = 1,
-				};
-				result = crgpu_descriptor_set_create(device, &set_desc, &s->object_sets[f][i]);
-				if (CR_FAILED(result)) {
-					fprintf(stderr, "crgpu_descriptor_set_create: %s\n", cr_result_str(result));
-					return false;
-				}
-				const crgpu_descriptor_buffer_info buffer_info = {.buffer = s->cbv_buffers.buffers[f], .offset = (uint64_t) i * CBV_STRIDE, .range = sizeof(ObjectCB)};
-				const crgpu_write_descriptor_set write         = {
-                    .base             = {CR_STRUCT_TYPE_GPU_WRITE_DESCRIPTOR_SET, NULL},
-                    .dst_set          = s->object_sets[f][i],
-                    .dst_binding      = 0,
-                    .descriptor_count = 1,
-                    .descriptor_type  = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-                    .buffer_info      = &buffer_info,
-                };
-				crgpu_device_update_descriptor_sets(device, &write, 1);
-				ObjectCB *cb = (ObjectCB *) ((uint8_t *) s->cbv_buffers.mapped[f] + i * CBV_STRIDE);
+				ObjectCB *cb = (ObjectCB *) ((uint8_t *) s->cbv_buffers.mapped[f] + (size_t) i * s->cbv_stride);
 				cb->color[0] = color[0];
 				cb->color[1] = color[1];
 				cb->color[2] = color[2];
 				cb->color[3] = 1.0f;
-				result       = crgpu_buffer_flush(s->cbv_buffers.buffers[f], (uint64_t) i * CBV_STRIDE + offsetof(ObjectCB, color), sizeof(cb->color));
+				result       = crgpu_buffer_flush(s->cbv_buffers.buffers[f], (uint64_t) i * s->cbv_stride + offsetof(ObjectCB, color), sizeof(cb->color));
 				if (CR_FAILED(result)) {
 					fprintf(stderr, "crgpu_buffer_flush (colours): %s\n", cr_result_str(result));
 					return false;
@@ -494,7 +517,7 @@ static bool bundles_render(sample_app *app, void *user, sample_frame *frame) {
 	for (uint32_t i = 0; i < CITY_OBJECT_COUNT; i++) {
 		float mvp[16];
 		sample_mat4_multiply(view_proj, s->model_matrices[i], mvp);
-		sample_per_frame_buffer_write(&s->cbv_buffers, frame, (uint64_t) i * CBV_STRIDE, mvp, sizeof(mvp));
+		sample_per_frame_buffer_write(&s->cbv_buffers, frame, (uint64_t) i * s->cbv_stride, mvp, sizeof(mvp));
 	}
 
 	crgpu_command_list_image_barrier_view(cmd, frame->back_buffer, CRGPU_IMAGE_LAYOUT_UNDEFINED, CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -519,13 +542,19 @@ static bool bundles_render(sample_app *app, void *user, sample_frame *frame) {
 	if (s->use_bundles) {
 		// Executing a bundle needs the list's descriptor heaps to match the
 		// bundle's on D3D12: bind the pipeline (the root signature, before
-		// any descriptor table) and one of the frame's sets on the list to
-		// set them; the bundle's own binds replace the table this sets.
+		// any descriptor table) and the frame's set on the list to set them;
+		// the bundle's own binds replace what this sets.
 		crgpu_command_list_bind_graphics_pipeline(cmd, s->pipeline);
-		crgpu_command_list_bind_graphics_descriptor_sets(cmd, s->pipeline, 0, &s->object_sets[frame->index][0], 1);
+		const uint32_t first_offset = 0;
+		const CR_RESULT bound = crgpu_command_list_bind_graphics_descriptor_sets_dynamic(cmd, s->pipeline, 0, &s->frame_sets[frame->index], 1, &first_offset, 1);
+		if (CR_FAILED(bound)) {
+			fprintf(stderr, "crgpu_command_list_bind_graphics_descriptor_sets_dynamic: %s\n", cr_result_str(bound));
+			return false;
+		}
 		crgpu_command_list_execute_bundle(cmd, s->bundles[frame->index]);
-	} else {
-		record_city_draws(cmd, s->pipeline, s->vertex_buffer_view, s->index_buffer_view, s->index_count, s->object_sets[frame->index]);
+	} else if (!record_city_draws(cmd, s->pipeline, s->vertex_buffer_view, s->index_buffer_view, s->index_count, s->frame_sets[frame->index],
+	                              s->cbv_stride)) {
+		return false;
 	}
 	crgpu_command_list_end_rendering(cmd);
 	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;

@@ -16,7 +16,8 @@ the camera; the start, `(0, 75, 150)` looking down -z, is the original's.
 A mesh shader pipeline (`crgpu_graphics_pipeline_create` with a mesh
 stage and no vertex input), its four meshlet buffers as storage buffers
 uploaded through a staging buffer (`crgpu_command_list_copy_buffer`), and
-each meshlet subset drawn by one `crgpu_command_list_dispatch_mesh`.
+each meshlet subset drawn by `crgpu_command_list_dispatch_mesh`, a group a
+meshlet, at most 1024 groups a dispatch.
 Back faces are culled with clockwise fronts, as the original's
 `D3D12_DEFAULT` rasterizer state: Carrottus GPU's clip space is +Y up on
 every backend, as D3D12's, so the original's winding holds;
@@ -36,7 +37,13 @@ it the sample exits 77.
 ## Deviations
 
 None in what is drawn. Per frame in flight, the globals' uniform buffer
-and the set naming it.
+and the set naming it. The original dispatches each subset whole (the
+dragon's one subset is 2,262 meshlets); `crgpu.h` allows a mesh dispatch
+at most 1024 groups on every backend (every Metal 3 GPU's mesh grid), so
+the subset goes in three dispatches, the shader told the first meshlet of
+each by a push constant. Until 2026-12-01 this port dispatched it whole,
+outside that rule; the picture is byte for byte the same either way on
+RADV.
 
 ## Asset
 

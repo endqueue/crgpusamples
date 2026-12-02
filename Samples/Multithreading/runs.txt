@@ -1,0 +1,5 @@
+# Variants run_all.sh runs: <name> <arguments>. The script presses the
+# sample's own key (main.c, --script): Space at frame 10, so the lights stop
+# near where they start, as in the original's screenshot.
+default
+still --script still

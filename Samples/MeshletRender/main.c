@@ -5,7 +5,7 @@
 // (Framework/: the window, the device, the swap chain, frames in flight,
 // the camera) - see ../../README.md. It draws a meshlet file built offline
 // (Dragon_LOD0.bin, copied unchanged from the original) through a mesh
-// shader pipeline: each meshlet subset one crgpu_command_list_dispatch_mesh.
+// shader pipeline: each meshlet subset in dispatches of at most 1024 groups.
 // WASD, the arrow keys and the mouse move the camera.
 //
 // The model is the Stanford Dragon (Stanford Computer Graphics Laboratory;
@@ -103,8 +103,13 @@ typedef struct Subset {
 
 typedef struct PushConstants {
 	uint32_t index_bytes;
-	uint32_t meshlet_offset;
+	uint32_t meshlet_offset; // the subset's first meshlet
+	uint32_t first_meshlet;  // this dispatch's first, within the subset
 } PushConstants;
+
+// crgpu_command_list_dispatch_mesh's rule on every backend: the group
+// counts' product at most 1024 (every Metal 3 GPU's mesh grid).
+#define MAX_GROUPS_PER_DISPATCH 1024u
 
 typedef struct Globals {
 	float world[16];
@@ -198,9 +203,9 @@ static bool parse_dragon(const uint8_t *file, uint64_t file_size, MeshData *out)
 		return false;
 	}
 	memcpy(out->subsets, out->blob + subsets_offset, (size_t) out->subset_count * sizeof(Subset));
-	// Each subset's meshlets within the meshlets, and one dispatch's worth.
+	// Each subset's meshlets within the meshlets.
 	for (uint32_t i = 0; i < out->subset_count; ++i) {
-		if ((uint64_t) out->subsets[i].offset + out->subsets[i].count > meshlet_count || out->subsets[i].count > 65535u) {
+		if ((uint64_t) out->subsets[i].offset + out->subsets[i].count > meshlet_count) {
 			fprintf(stderr, DRAGON ": subset %u (%u meshlets from %u) past the %llu meshlets\n", i, out->subsets[i].count, out->subsets[i].offset,
 			        (unsigned long long) meshlet_count);
 			return false;
@@ -551,10 +556,16 @@ static bool meshlet_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_viewports(cmd, 0, 1, &viewport);
 	const CRGPU_SCISSOR_RECT scissor = {.x = 0, .y = 0, .width = (float) frame->width, .height = (float) frame->height};
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
+	// Each subset a meshlet a group, at most 1024 groups a dispatch, where
+	// the original dispatches a subset whole (the dragon's one subset is
+	// 2,262 meshlets).
 	for (uint32_t i = 0; i < s->mesh.subset_count; i++) {
-		const PushConstants pc = {.index_bytes = s->mesh.index_bytes, .meshlet_offset = s->mesh.subsets[i].offset};
-		crgpu_command_list_push_graphics_constants(cmd, s->pipeline, 0, sizeof(pc), &pc);
-		crgpu_command_list_dispatch_mesh(cmd, s->mesh.subsets[i].count, 1, 1);
+		for (uint32_t first = 0; first < s->mesh.subsets[i].count; first += MAX_GROUPS_PER_DISPATCH) {
+			const uint32_t left    = s->mesh.subsets[i].count - first;
+			const PushConstants pc = {.index_bytes = s->mesh.index_bytes, .meshlet_offset = s->mesh.subsets[i].offset, .first_meshlet = first};
+			crgpu_command_list_push_graphics_constants(cmd, s->pipeline, 0, sizeof(pc), &pc);
+			crgpu_command_list_dispatch_mesh(cmd, left < MAX_GROUPS_PER_DISPATCH ? left : MAX_GROUPS_PER_DISPATCH, 1, 1);
+		}
 	}
 	crgpu_command_list_end_rendering(cmd);
 	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;

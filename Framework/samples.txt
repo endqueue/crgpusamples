@@ -8,3 +8,13 @@ Bundles
 DynamicIndexing
 MeshletRender
 Raytracing
+StencilOutline
+SoftParticles
+Multisample
+HelloWindow
+HelloFrameBuffering
+HelloBundles
+Fullscreen
+nBodyGravity
+Multithreading
+MeshletInstancing

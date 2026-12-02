@@ -24,7 +24,8 @@ two differ by the GPU's decoding rounding, at most 2 of 255.
 
 Carrottus calls, beside the framework's and HelloTexture's: the three
 above, `crgpu_bindless_unregister_sampled_image`,
-`crgpu_command_list_set_index_buffer`, `crgpu_command_list_draw_indexed`.
+`crgpu_command_list_set_index_buffer`, `crgpu_command_list_draw_indexed`,
+`crgpu_command_list_bind_graphics_descriptor_sets_dynamic`.
 
 It needs `CRGPU_FEATURE_BINDLESS` (exit 77 without). `CRGPU_EXT_BINDLESS`
 is 0 on Metal (a Carrottus gap: argument buffers in a heap), so the sample
@@ -33,8 +34,11 @@ doesn't build there.
 ## Deviations
 
 - **One mip level**: the original's mip chain is not uploaded.
-- Per frame in flight, each building's constant buffer slice and the set
-  naming it, as the original keeps a frame resource a frame.
+- Per frame in flight, one constant buffer of every building's slice and
+  one set naming it, as the original keeps a frame resource a frame. Where
+  the original makes a constant buffer view a building, each draw binds
+  the frame's set at its building's offset (a
+  `CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC` binding, card A3).
 
 ## Asset
 

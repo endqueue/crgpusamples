@@ -64,6 +64,17 @@ add_subdirectory(Tools)
 add_subdirectory(Samples/HelloTriangle)
 add_subdirectory(Samples/HelloConstBuffers)
 add_subdirectory(Samples/HelloTexture)
+# Microsoft's HelloWorld family's other three, and Fullscreen (Part 6a):
+# a clear, frames in flight, and a resizable, full-screen window with a
+# scene at a resolution of its own.
+add_subdirectory(Samples/HelloWindow)
+add_subdirectory(Samples/HelloFrameBuffering)
+add_subdirectory(Samples/Fullscreen)
+# Asynchronous compute beside graphics (Part 6b): a compute queue, semaphores
+# across queues.
+add_subdirectory(Samples/nBodyGravity)
+# Command lists recorded on threads of the sample's own, one submission.
+add_subdirectory(Samples/Multithreading)
 add_subdirectory(Samples/ExecuteIndirect)
 
 # Bindless (CRGPU_EXT_BINDLESS) is
@@ -78,6 +89,7 @@ endif()
 # Mesh shading (CRGPU_EXT_MESH_SHADING) is implemented on all three
 # backends, so this sample builds everywhere -- no guard needed.
 add_subdirectory(Samples/MeshletRender)
+add_subdirectory(Samples/MeshletInstancing)
 
 # Bundles (CRGPU_EXT_BUNDLES) are 0 on Metal -- MTLCommandBuffer/
 # MTLRenderCommandEncoder are single-use, so there's no CPU-side reusable
@@ -87,6 +99,7 @@ add_subdirectory(Samples/MeshletRender)
 # against Vulkan/D3D12.
 if(NOT GRAPHICS_BACKEND STREQUAL "Metal")
     add_subdirectory(Samples/Bundles)
+    add_subdirectory(Samples/HelloBundles)
 endif()
 
 # Depth bounds test (CRGPU_EXT_DEPTH_BOUNDS_TEST) is implemented on all
@@ -112,3 +125,10 @@ add_subdirectory(Samples/SmallResources)
 # (it stops on an adapter without it), not a build-time one -- see
 # carrottus/include/crgpu.h.
 add_subdirectory(Samples/Raytracing)
+
+# Samples of our own (Microsoft's set has neither), on core Carrottus GPU on
+# all three backends: the stencil test (card A5) and a read-only depth
+# attachment sampled in its own pass (card A11).
+add_subdirectory(Samples/StencilOutline)
+add_subdirectory(Samples/SoftParticles)
+add_subdirectory(Samples/Multisample)

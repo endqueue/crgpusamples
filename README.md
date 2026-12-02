@@ -16,7 +16,7 @@ backends, each sample's picture captured and compared with a reference.
 
 **Licence:** MIT (`LICENSE`), with Microsoft's notice kept beside Endqueue
 Labs', since the samples are ports of Microsoft's MIT-licensed samples and
-`occcity.bin` is theirs. One asset is not under it: the Stanford Dragon
+`occcity.bin`, `SquidRoom.bin` and `ToyRobot.bin` are theirs. One asset is not under it: the Stanford Dragon
 (`Samples/MeshletRender/Dragon_LOD0.bin`), non-commercial use only under
 Stanford's terms (`THIRD_PARTY_ASSETS.md`). This repository is free and
 open source, and never sold.
@@ -29,18 +29,29 @@ its reference picture.
 
 | Sample | Microsoft's | What it shows | Backends |
 |---|---|---|---|
+| [HelloWindow](Samples/HelloWindow) | `D3D12HelloWorld/HelloWindow` | a clear and a present | all |
 | [HelloTriangle](Samples/HelloTriangle) | `D3D12HelloWorld/HelloTriangle` | the smallest frame; present scaling | all |
+| [HelloFrameBuffering](Samples/HelloFrameBuffering) | `D3D12HelloWorld/HelloFrameBuffering` | frames in flight | all |
+| [HelloBundles](Samples/HelloBundles) | `D3D12HelloWorld/HelloBundles` | the smallest bundle | Vulkan, D3D12 |
 | [HelloConstBuffers](Samples/HelloConstBuffers) | `D3D12HelloWorld/HelloConstBuffers` | a uniform buffer a frame | all |
 | [HelloTexture](Samples/HelloTexture) | `D3D12HelloWorld/HelloTexture` | a texture upload and a sampler | all |
+| [Fullscreen](Samples/Fullscreen) | `D3D12Fullscreen` | resize, minimise, borderless full screen; a scene at its own resolution, scaled | all |
+| [nBodyGravity](Samples/nBodyGravity) | `D3D12nBodyGravity` | asynchronous compute: a compute queue beside the direct queue, semaphores across them | all |
+| [Multithreading](Samples/Multithreading) | `D3D12Multithreading` | command lists recorded on threads, one submission; a shadow map | all (BC where reported) |
 | [DepthBoundsTest](Samples/DepthBoundsTest) | `D3D12DepthBoundsTest` | the depth bounds test | all (the test where reported) |
 | [ExecuteIndirect](Samples/ExecuteIndirect) | `D3D12ExecuteIndirect` | compute culling, indirect draws | all |
 | [SmallResources](Samples/SmallResources) | `D3D12SmallResources` | heaps and placed resources | all |
 | [Bundles](Samples/Bundles) | `D3D12Bundles` | bundles | Vulkan, D3D12 |
 | [DynamicIndexing](Samples/DynamicIndexing) | `D3D12DynamicIndexing` | bindless textures, BC1 | Vulkan, D3D12 |
 | [MeshletRender](Samples/MeshletRender) | `D3D12MeshShaders/MeshletRender` | mesh shaders | all (where reported) |
+| [MeshletInstancing](Samples/MeshletInstancing) | `D3D12MeshShaders/MeshletInstancing` | instancing in a mesh shader, the last meshlet's instances packed | all (where reported) |
 | [Raytracing](Samples/Raytracing) | `D3D12Raytracing`: HelloWorld, SimpleLighting, ProceduralGeometry | acceleration structures, inline ray queries | all (where reported) |
+| [StencilOutline](Samples/StencilOutline) | none: our own | the stencil test, a reference a draw | all |
+| [SoftParticles](Samples/SoftParticles) | none: our own | a read-only depth attachment sampled in its own pass | all |
+| [Multisample](Samples/Multisample) | none: our own | MSAA, a resolve in the pass, alpha to coverage | all |
 
-The names are the originals' without `D3D12`. Run history up to
+The names are the originals' without `D3D12`; the three of our own cover
+Carrottus GPU features Microsoft's set has no sample of. Run history up to
 2026-11-04 is in `RUNS.md`; the plan, the assessment against Microsoft's
 repository and the open work are in `SAMPLES_TODO.md`.
 
@@ -51,10 +62,10 @@ and Raytracing families), measured 2026-11-30:
 
 | | Samples |
 |---|---|
-| **Ported (10)** | the table above (three of the twelve Raytracing samples) |
-| **Portable now** | HelloWindow, HelloFrameBuffering, HelloBundles, Fullscreen, Multithreading, nBodyGravity, AsyncCommands (to be read), MeshletInstancing; MeshletCull and DynamicLOD once task shaders are drafted; RealTimeDenoisedAmbientOcclusion by ray queries |
+| **Ported (17)** | the table above (three of the twelve Raytracing samples) |
+| **Portable now** | MeshletCull and DynamicLOD once task shaders are drafted; RealTimeDenoisedAmbientOcclusion by ray queries |
 | **Needs Carrottus first** | HDR (swap chain colour spaces), PredicationQueries (occlusion queries, predication), PipelineStateCache, ReservedResources (sparse), Residency and MemoryManagement (memory budget), SM6WaveIntrinsics (subgroups), VariableRateShading, HeterogeneousMultiadapter and LinkedGpus, LibrarySubobjects and MiniEngineSample (ray tracing pipelines, card S12) |
-| **Out of scope** | work graphs and mesh nodes, generic and partial graphics programs, the state object database, D3D11On12, D3D12On7, xGPU, video, shader execution reordering, opacity micromaps, clustered geometry, partitioned TLAS, MiniEngine and ModelViewer, and the offline tools: no cross-API equivalent, or not Carrottus GPU's |
+| **Out of scope** | AsyncCommands (D3D12's batched copy and clear calls, `SAMPLES_TODO.md`), work graphs and mesh nodes, generic and partial graphics programs, the state object database, D3D11On12, D3D12On7, xGPU, video, shader execution reordering, opacity micromaps, clustered geometry, partitioned TLAS, MiniEngine and ModelViewer, and the offline tools: no cross-API equivalent, or not Carrottus GPU's |
 
 ## Building
 
@@ -134,7 +145,10 @@ them):
 - `--window WxH`, and HelloTriangle's `--scaling`.
 - `--resize-test`, `--capture-selftest PATH`: the framework's own checks.
 
-Alt+Enter toggles borderless full screen. A sample that needs a feature its
+Alt+Enter toggles borderless full screen. A `--frames` or `--capture` run
+ignores real input; a sample tests its own keys unattended by pushing them
+into its own window's queue (`sample_push_scripted_key`, Fullscreen's
+`--script`). A sample that needs a feature its
 adapter lacks exits 77; a hidden window under `--capture` exits 3.
 
 ## Checking pictures: `run_all.sh`

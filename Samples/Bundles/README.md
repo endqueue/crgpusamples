@@ -2,7 +2,7 @@
 
 Microsoft's [`D3D12Bundles`](https://github.com/microsoft/DirectX-Graphics-Samples/tree/68a2b1e97f71642924e74c7757ca21756ad221b5/Samples/Desktop/D3D12Bundles/src) over Carrottus GPU: a
 10 x 3 grid of the "occcity" building mesh, overlapping as the original's,
-each building drawn with its own constant buffer, and the same 30 draws
+each building drawn with its own constants, and the same 30 draws
 reaching the GPU two ways. C switches between them; WASD, the arrow keys
 and the mouse move the camera.
 
@@ -16,21 +16,29 @@ and the mouse move the camera.
   naming the attachment formats, viewport and scissor it will replay
   under), then replayed every frame by one
   `crgpu_command_list_execute_bundle` in a pass begun with
-  `will_execute_bundles`. Only the constant buffers' bytes change from
-  frame to frame; the commands naming them never do.
+  `will_execute_bundles`. Only the constant buffer's bytes change from
+  frame to frame; the commands naming them, offsets included, never do.
 - **Direct** (`--direct`, or C): the same sequence recorded into the
   frame's list every frame.
 
 Both draw the same picture. As the original keeps a frame resource a frame
 in flight, each with its constant buffers and its own bundle, this keeps a
-constant buffer, 30 descriptor sets and a bundle a frame slot, the bundles
-recorded again on a resize.
+constant buffer, one descriptor set and a bundle a frame slot, the bundles
+recorded again on a resize. Where the original makes a constant buffer
+view a building, each building's constants here are a slice of the frame's
+buffer, its size rounded up to the adapter's
+`uniform_buffer_offset_alignment`, and each draw binds the frame's set at
+its slice's offset: a `CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC`
+binding and `crgpu_command_list_bind_graphics_descriptor_sets_dynamic`
+(card A3; Vulkan's dynamic offsets, D3D12's root constant buffer views).
 
 Carrottus calls, beside the framework's and HelloConstBuffers':
 `crgpu_command_allocator_create`, `crgpu_command_list_create`,
 `crgpu_command_list_begin_bundle`, `crgpu_command_list_end`,
 `crgpu_command_list_execute_bundle`, `crgpu_command_list_set_index_buffer`,
-`crgpu_command_list_draw_indexed`, and a depth image.
+`crgpu_command_list_draw_indexed`,
+`crgpu_command_list_bind_graphics_descriptor_sets_dynamic`, and a depth
+image.
 
 `CRGPU_EXT_BUNDLES` is 1 on Vulkan (secondary command buffers with
 `VkCommandBufferInheritanceRenderingInfo`) and D3D12, 0 on Metal, whose

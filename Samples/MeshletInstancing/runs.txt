@@ -1,0 +1,5 @@
+# Variants run_all.sh runs: <name> <arguments>. The default is the
+# original's start, one robot (level 0); grid starts at level 1, 27
+# robots, the cube the + key grows (main.c).
+default
+grid --level 1

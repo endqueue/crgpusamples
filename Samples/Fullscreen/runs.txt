@@ -1,0 +1,7 @@
+# Variants run_all.sh runs: <name> <arguments>. The scripts press the
+# sample's own keys (main.c, --script): Left twice (800x600, pillarboxed),
+# and Space into full screen and out again (the default's picture after two
+# swap chains made again, the full-screen size checked by the sample).
+default
+resolution --script resolution
+fullscreen --script fullscreen

@@ -15,8 +15,11 @@
 // (--decode-bc1-on-cpu takes that path anywhere). The original's mip chain
 // is not uploaded: one level, as before.
 //
-// Per frame in flight: each building's constant buffer slice and the
+// Per frame in flight: a constant buffer of every building's slice and one
 // descriptor set naming it, as the original keeps a frame resource a frame.
+// Where the original makes a constant buffer view a building, each draw here
+// binds the frame's set at its building's offset (a dynamic uniform buffer,
+// card A3: crgpu_command_list_bind_graphics_descriptor_sets_dynamic).
 //
 // occcity.bin is copied unchanged from Microsoft's
 // Samples/Desktop/D3D12DynamicIndexing/src/; its offsets and sizes below are
@@ -62,9 +65,10 @@
 // Its first level: 256 rows of 256 blocks of 8 bytes.
 #define DIFFUSE_BC1_SIZE (DIFFUSE_BC1_ROW_PITCH * (DIFFUSE_TEXTURE_HEIGHT / 4u))
 
-// Where each building's constants start in its frame's buffer: D3D12's
-// constant buffer alignment, harmless on the others.
-#define CBV_STRIDE 256u
+// Each building's constants are a slice of its frame's buffer,
+// DynamicIndexing::cbv_stride apart: a matrix rounded up to the adapter's
+// uniform offset alignment, as every dynamic offset must be a multiple of
+// it.
 
 // Vulkan's aspect bits (COLOR 1, DEPTH 2, STENCIL 4): crgpu.h's
 // subresource range has no named constants for them yet.
@@ -188,7 +192,8 @@ typedef struct DynamicIndexing {
 	crgpu_descriptor_set_layout cbv_layout;
 	crgpu_descriptor_pool cbv_pool;
 	sample_per_frame_buffer cbv_buffers;
-	crgpu_descriptor_set cbv_sets[SAMPLE_MAX_FRAMES_IN_FLIGHT][CITY_MATERIAL_COUNT];
+	uint32_t cbv_stride;
+	crgpu_descriptor_set cbv_sets[SAMPLE_MAX_FRAMES_IN_FLIGHT];
 	crgpu_shader_module vertex_module;
 	crgpu_shader_module fragment_module;
 	crgpu_graphics_pipeline pipeline;
@@ -533,13 +538,13 @@ static bool indexing_init(sample_app *app, void *user) {
 
 	const crgpu_descriptor_set_layout_desc cbv_layout_desc = {
 	    .base          = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_SET_LAYOUT_DESC, NULL},
-	    .bindings      = {{.binding = 0, .descriptor_type = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .count = 1, .stage_flags = CRGPU_SHADER_STAGE_VERTEX}},
+	    .bindings      = {{.binding = 0, .descriptor_type = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .count = 1, .stage_flags = CRGPU_SHADER_STAGE_VERTEX}},
 	    .binding_count = 1,
 	};
 	const crgpu_descriptor_pool_desc cbv_pool_desc = {
 	    .base            = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_POOL_DESC, NULL},
-	    .max_sets        = CITY_MATERIAL_COUNT * frames,
-	    .pool_sizes      = {{.descriptor_type = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER, .count = CITY_MATERIAL_COUNT * frames}},
+	    .max_sets        = frames,
+	    .pool_sizes      = {{.descriptor_type = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .count = frames}},
 	    .pool_size_count = 1,
 	};
 	result = crgpu_descriptor_set_layout_create(device, &cbv_layout_desc, &s->cbv_layout);
@@ -549,32 +554,34 @@ static bool indexing_init(sample_app *app, void *user) {
 		fprintf(stderr, "the constants' layout and pool: %s\n", cr_result_str(result));
 		return false;
 	}
-	if (!sample_per_frame_buffer_create(app, CRGPU_BUFFER_USAGE_UNIFORM, (uint64_t) CBV_STRIDE * CITY_MATERIAL_COUNT, "building constants", &s->cbv_buffers))
+	const uint32_t alignment = sample_adapter_properties(app)->uniform_buffer_offset_alignment;
+	s->cbv_stride            = (uint32_t) ((sizeof(float) * 16 + alignment - 1) / alignment * alignment);
+	if (!sample_per_frame_buffer_create(app, CRGPU_BUFFER_USAGE_UNIFORM, (uint64_t) s->cbv_stride * CITY_MATERIAL_COUNT, "building constants", &s->cbv_buffers))
 		return false;
+	for (uint32_t f = 0; f < frames; ++f) {
+		const crgpu_descriptor_set_desc set_desc = {
+		    .base = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_SET_DESC, NULL}, .pool = s->cbv_pool, .set_layouts = {s->cbv_layout}, .set_count = 1};
+		result = crgpu_descriptor_set_create(device, &set_desc, &s->cbv_sets[f]);
+		if (CR_FAILED(result)) {
+			fprintf(stderr, "crgpu_descriptor_set_create: %s\n", cr_result_str(result));
+			return false;
+		}
+		// One building's matrix; each draw's offset says whose.
+		const crgpu_descriptor_buffer_info buffer_info = {.buffer = s->cbv_buffers.buffers[f], .offset = 0, .range = sizeof(float) * 16};
+		const crgpu_write_descriptor_set write         = {
+		    .base             = {CR_STRUCT_TYPE_GPU_WRITE_DESCRIPTOR_SET, NULL},
+		    .dst_set          = s->cbv_sets[f],
+		    .dst_binding      = 0,
+		    .descriptor_count = 1,
+		    .descriptor_type  = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC,
+		    .buffer_info      = &buffer_info,
+		};
+		crgpu_device_update_descriptor_sets(device, &write, 1);
+	}
 	for (uint32_t row = 0; row < CITY_ROW_COUNT; row++) {
 		for (uint32_t col = 0; col < CITY_COLUMN_COUNT; col++) {
 			const uint32_t i = row * CITY_COLUMN_COUNT + col;
 			sample_mat4_translation(col * CITY_SPACING_INTERVAL, 0.02f * (float) i, -(float) row * CITY_SPACING_INTERVAL, s->model_matrices[i]);
-			for (uint32_t f = 0; f < frames; ++f) {
-				const crgpu_descriptor_set_desc set_desc = {
-				    .base = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_SET_DESC, NULL}, .pool = s->cbv_pool, .set_layouts = {s->cbv_layout}, .set_count = 1};
-				result = crgpu_descriptor_set_create(device, &set_desc, &s->cbv_sets[f][i]);
-				if (CR_FAILED(result)) {
-					fprintf(stderr, "crgpu_descriptor_set_create: %s\n", cr_result_str(result));
-					return false;
-				}
-				const crgpu_descriptor_buffer_info buffer_info = {
-				    .buffer = s->cbv_buffers.buffers[f], .offset = (uint64_t) i * CBV_STRIDE, .range = sizeof(float) * 16};
-				const crgpu_write_descriptor_set write = {
-				    .base             = {CR_STRUCT_TYPE_GPU_WRITE_DESCRIPTOR_SET, NULL},
-				    .dst_set          = s->cbv_sets[f][i],
-				    .dst_binding      = 0,
-				    .descriptor_count = 1,
-				    .descriptor_type  = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER,
-				    .buffer_info      = &buffer_info,
-				};
-				crgpu_device_update_descriptor_sets(device, &write, 1);
-			}
 		}
 	}
 
@@ -658,7 +665,7 @@ static bool indexing_render(sample_app *app, void *user, sample_frame *frame) {
 	for (uint32_t i = 0; i < CITY_MATERIAL_COUNT; i++) {
 		float mvp[16];
 		sample_mat4_multiply(view_proj, s->model_matrices[i], mvp);
-		sample_per_frame_buffer_write(&s->cbv_buffers, frame, (uint64_t) i * CBV_STRIDE, mvp, sizeof(mvp));
+		sample_per_frame_buffer_write(&s->cbv_buffers, frame, (uint64_t) i * s->cbv_stride, mvp, sizeof(mvp));
 	}
 
 	crgpu_command_list_image_barrier_view(cmd, frame->back_buffer, CRGPU_IMAGE_LAYOUT_UNDEFINED, CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
@@ -685,7 +692,12 @@ static bool indexing_render(sample_app *app, void *user, sample_frame *frame) {
 	for (uint32_t i = 0; i < CITY_MATERIAL_COUNT; i++) {
 		const PushConstants pc = {.diffuse_index = s->diffuse_bindless_index, .material_index = s->material_bindless_index[i]};
 		crgpu_command_list_push_graphics_constants(cmd, s->pipeline, 0, sizeof(pc), &pc);
-		crgpu_command_list_bind_graphics_descriptor_sets(cmd, s->pipeline, 2, &s->cbv_sets[frame->index][i], 1);
+		const uint32_t offset = i * s->cbv_stride;
+		const CR_RESULT bound = crgpu_command_list_bind_graphics_descriptor_sets_dynamic(cmd, s->pipeline, 2, &s->cbv_sets[frame->index], 1, &offset, 1);
+		if (CR_FAILED(bound)) {
+			fprintf(stderr, "crgpu_command_list_bind_graphics_descriptor_sets_dynamic: %s\n", cr_result_str(bound));
+			return false;
+		}
 		crgpu_command_list_draw_indexed(cmd, s->index_count, 0, 0);
 	}
 	crgpu_command_list_end_rendering(cmd);

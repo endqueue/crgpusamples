@@ -2,7 +2,7 @@
 
 Files in this repository that are **not** under its MIT licence
 (`LICENSE`). Everything else, Microsoft's assets included (`occcity.bin`,
-covered by `LICENSE`'s Microsoft notice), is under the MIT licence.
+`SquidRoom.bin` and `ToyRobot.bin`, covered by `LICENSE`'s Microsoft notice), is under the MIT licence.
 
 ## The Stanford Dragon
 

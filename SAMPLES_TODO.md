@@ -30,6 +30,11 @@ here.
 
 ## Where it stands (2026-11-30)
 
+*Since: 20 samples on a shared framework, each with a reference image
+checked by `run_all.sh` in three validation modes and nightly; see the
+Coverage table and `prompts/crgpusamples_01_record.md` in eqdev. The
+section below is as assessed before that run.*
+
 - **10 samples, 7,700 lines of C** (one `main.c` each, 370 to 1,660 lines)
   and their Slang shaders, built by carrottus's shader step (`cr_add_shader`)
   into SPIR-V, DXIL and Metal: HelloTriangle, HelloConstBuffers,
@@ -61,27 +66,34 @@ is made.
 
 ### Coverage
 
-**Ported (10 of ~55):** HelloTriangle, HelloConstBuffers, HelloTexture,
-D3D12Bundles, D3D12DepthBoundsTest, D3D12DynamicIndexing,
-D3D12ExecuteIndirect, D3D12SmallResources, MeshletRender, and three of the
-twelve Raytracing samples. Each with documented deviations, several of
-them Carrottus gaps (below).
+**Ported (17 of ~55, 2026-12-01; was 10):** HelloWindow, HelloTriangle,
+HelloFrameBuffering, HelloBundles, HelloConstBuffers, HelloTexture,
+D3D12Fullscreen, D3D12nBodyGravity, D3D12Multithreading, D3D12Bundles,
+D3D12DepthBoundsTest, D3D12DynamicIndexing, D3D12ExecuteIndirect,
+D3D12SmallResources, MeshletRender, MeshletInstancing, and three of the
+twelve Raytracing samples; beside them three of our own (StencilOutline,
+SoftParticles, Multisample). Each with documented deviations in its own
+README, several of them Carrottus gaps (below). Built and run on Linux
+Vulkan (RADV) 2026-11-30 and 12-01; **not verified yet on Windows and
+Metal** (`prompts/crgpusamples_01_not_verified.md` in eqdev, the port
+passes).
 
-**Portable now: Carrottus GPU has what they need (about 11).**
+**Portable now: Carrottus GPU has what they need (about 11 on
+2026-11-30).**
 
-| Sample | What it shows | What it exercises in Carrottus |
-|---|---|---|
-| HelloWindow | clear and present | the smallest correct frame |
-| HelloFrameBuffering | frames in flight | fences, per-frame allocators: the pattern no sample here shows (below) |
-| HelloBundles | the smallest bundle | `CRGPU_EXT_BUNDLES` |
-| D3D12Fullscreen | resize, fullscreen, minimise | swap chain recreation, present scaling, a lost surface. Exclusive fullscreen is DXGI's alone: borderless here |
-| D3D12Multithreading | command lists recorded on threads | one allocator and list per thread, one submit; the caller's threads ("Threading") |
-| D3D12nBodyGravity | async compute beside graphics | `CRGPU_QUEUE_KIND_COMPUTE`, cross-queue semaphores, buffer barriers |
-| D3D12AsyncCommands | (added 2025; to be read) | queues, presumably |
-| MeshletCull | task (amplification) shaders culling meshlets | `CRGPU_SHADER_STAGE_TASK`, which `crgpu.h` says no caller uses yet |
-| MeshletInstancing | instanced meshlets | mesh shading |
-| DynamicLOD | LOD chosen by the task shader | task and mesh shading |
-| D3D12RaytracingRealTimeDenoisedAmbientOcclusion | RTAO and a denoiser | ray queries suffice for AO rays; a large port |
+| Sample | What it shows | What it exercises in Carrottus | Status |
+|---|---|---|---|
+| HelloWindow | clear and present | the smallest correct frame | ported 2026-12-01 |
+| HelloFrameBuffering | frames in flight | fences, per-frame allocators | ported 2026-12-01 |
+| HelloBundles | the smallest bundle | `CRGPU_EXT_BUNDLES` | ported 2026-12-01 |
+| D3D12Fullscreen | resize, fullscreen, minimise | swap chain recreation, present scaling, a lost surface. Exclusive fullscreen is DXGI's alone: borderless here | ported 2026-12-01 (Fullscreen) |
+| D3D12Multithreading | command lists recorded on threads | one allocator and list per thread, one submit; the caller's threads ("Threading") | ported 2026-12-01 |
+| D3D12nBodyGravity | async compute beside graphics | `CRGPU_QUEUE_KIND_COMPUTE`, cross-queue semaphores, buffer barriers | ported 2026-12-01; resources across queues: draft S94 |
+| D3D12AsyncCommands | D3D12's batched copy and clear calls | none | read 2026-12-01: out of scope (below) |
+| MeshletCull | task (amplification) shaders culling meshlets | `CRGPU_SHADER_STAGE_TASK`, which `crgpu.h` says no caller uses yet | waits on draft S93 (task shaders) |
+| MeshletInstancing | instanced meshlets | mesh shading | ported 2026-12-01 |
+| DynamicLOD | LOD chosen by the task shader | task and mesh shading | waits on draft S93 (task shaders) |
+| D3D12RaytracingRealTimeDenoisedAmbientOcclusion | RTAO and a denoiser | ray queries suffice for AO rays; a large port | not started (M5) |
 
 **Needs Carrottus first (about 14): each a Carrottus card and an approved
 draft (card X21) before a sample.**
@@ -114,26 +126,36 @@ Each deviation in the README that is a Carrottus gap, not a choice:
 
 - **No pipeline without a fragment stage** (`CR_RESULT_GPU_VERTEX_AND_FRAGMENT_SHADER_REQUIRED`)
   and **no colour write mask**: DepthBoundsTest's depth-only priming pass.
-  Depth pre-passes and shadow maps need both.
-- **No static samplers, no border colour:** HelloTexture.
+  Depth pre-passes and shadow maps need both (Multithreading's shadow pass
+  has an empty fragment shader). *Drafted 2026-12-01: card S89.*
+- **No static samplers, no border colour:** HelloTexture (and Fullscreen's
+  clamp). *Drafted 2026-12-01: card S90.*
 - **No combined image sampler on Metal:** HelloTexture splits them.
   *Stale: fixed in carrottus since 2026-10-22; HelloTexture may go back to
   the original's combined image sampler (not done: its picture is the
   same either way).*
 - **No GPU-written draw count** (`vkCmdDrawIndirectCount`, ExecuteIndirect's
   count buffer; an indirect command buffer on Metal): ExecuteIndirect draws
-  culled triangles as empty draws.
+  culled triangles as empty draws. *Drafted 2026-12-01: card S91.*
 - **No bindless and no bundles on Metal** (argument buffers in a heap;
   indirect command buffers): DynamicIndexing and Bundles don't build there.
 - **No memory budget:** Heaps can't show the original's figure.
+  *Drafted 2026-12-01: card S92.*
 - **Decided, never built:** MSAA and resolve (card A4), stencil state
-  (A5), read-only depth layouts (A11), dynamic uniform offsets (A3);
-  validation as the caller's choice and one message callback (S3, S2;
+  (A5), read-only depth layouts (A11), dynamic uniform offsets (A3).
+  *Built on Linux 2026-11-30 and 12-01 (carrottus 0.7.0; crgpusamples 01,
+  Parts 3 to 5), not verified yet on Windows and Metal; StencilOutline,
+  SoftParticles and Multisample show them, Bundles and DynamicIndexing use
+  A3.* Still unbuilt: validation as the caller's choice and one message callback (S3, S2;
   `crgpu_instance_desc` has neither yet, so a sample can't choose
   validation or see its messages).
 - **No longer a gap, not yet taken up:** BC formats were finished (card
   S48), so DynamicIndexing can upload the original's BC1 texture instead
-  of decoding it on the CPU.
+  of decoding it on the CPU. *Done 2026-11-30: BC1 where reported, the
+  CPU decode kept for an adapter without it.*
+- **Found by the 2026-11-30 to 12-01 run, drafted:** a resource used on
+  two queue kinds (S94), the swap chain's frames in flight and present
+  modes (S95), a buffer's largest range and const input arrays (S96).
 
 ### Craft: how each sample is made
 
@@ -143,26 +165,37 @@ Where Microsoft's samples are ahead, sample for sample:
    `crgpu_command_queue_wait_idle` each frame. Microsoft's keep two or three
    frames in flight with a fence each (HelloFrameBuffering, every sample
    after it). A reference that idles the GPU every frame teaches the wrong
-   pattern; this is the largest gap.
+   pattern; this is the largest gap. *Fixed 2026-11-30: every sample
+   keeps 2 by default (1 to 3), the framework's frame slots; on Vulkan the
+   GPU still doesn't overlap frames (card S95's draft).*
 2. **Fixed-size windows.** No resize, no minimise, no fullscreen, so no
    swap chain recreation is exercised anywhere (the README says so for
-   every run). Microsoft's handle all three.
+   every run). Microsoft's handle all three. *Fixed 2026-11-30: the
+   framework's window resizes, minimises and goes borderless full screen;
+   `--resize-test` checks each sample.*
 3. **No shared code.** Each `main.c` repeats SDL setup, arguments, adapter
    choice, the swap chain, the loop and cleanup. Microsoft's share a small
    framework (`DXSample`, `Win32Application`, `StepTimer`, `SimpleCamera`,
    `DXSampleHelper`), copied into each sample. Ours has the repetition
-   without the framework.
+   without the framework. *Fixed 2026-11-30: `Framework/`, copied
+   (card S81).*
 4. **No timing in the title, no camera, little input.** Microsoft's show
    frames a second (and rays a second), most have a camera and keys.
+   *Fixed 2026-11-30: frames a second in the title, the framework's
+   camera; the keys each original has.*
 5. **No screenshots, no per-sample README.** One 786-line README holds the
    deviations and every run's log; `CLAUDE.md` asks for records, not run
    logs, in such files. Microsoft has a README and a screenshot per sample.
+   *Fixed 2026-11-30: a README and a reference image a sample; the logs
+   in `RUNS.md`.*
 6. **No unattended check.** `--frames N` exists, but nothing captures the
    picture, so "drawn right" is by eye, and the upside-down comparison of
    2026-11-04 was never finished. Neither has Microsoft one; we can do
    better cheaply: a `--capture` that reads the back buffer with
    `crgpu_command_list_copy_image_to_buffer`, compared per backend against
    a reference image within a tolerance, runnable by `nightly.sh` and CI.
+   *Fixed 2026-11-30: `--capture`, `Tools/imgcmp`, `run_all.sh` in three
+   validation modes, the nightly's `samples` stage.*
 7. **Doesn't build standalone.** A public repository whose `CMakeLists.txt`
    needs `../carrottus` (the FetchContent path is commented out, naming
    no repository yet). Fine until carrottus is tagged; then pin it as
@@ -178,10 +211,33 @@ Where Microsoft's samples are ahead, sample for sample:
    the macro's name (Part 2a); the log removed; MeshletRender's culling
    checked on RADV, right as it was (Part 2a).*
 9. **Names.** `Hello*` and `CrGPU*` side by side; the originals' names
-   (`D3D12Bundles`) mapped to neither consistently.
+   (`D3D12Bundles`) mapped to neither consistently. *Fixed 2026-11-30:
+   the original's name with `D3D12` dropped.*
 10. **No conventions check.** The samples aren't among the six libraries
     `check.sh` reads. As the reference for callers they should model
     `CONVENTIONS.md`'s C API use (no hidden choice, every result checked).
+
+### Read in Part 6c (2026-12-01)
+
+- **D3D12AsyncCommands: out of scope.** A console benchmark (no window,
+  no picture) of `ID3D12GraphicsCommandList12`'s batched asynchronous
+  copies, fills, clears and resolves (Agility SDK 620) against D3D12's own
+  serialized `CopyBufferRegion`, `ClearUnorderedAccessView*` and the rest,
+  with D3D12's fallback object and its NATIVE and FALLBACK tiers. It
+  measures D3D12's command surface; there is no cross-API form to port:
+  Vulkan's transfer commands already overlap unless a barrier orders them,
+  and Metal's blits are ordered by its hazard tracking. What it could mean
+  for Carrottus is a D3D12 backend matter, not a sample: the backend using
+  the batched calls where the driver offers them, if `crgpu.h`'s ordering of
+  copies without a barrier allows it. Not drafted.
+- **MeshletInstancing: ported** (`Samples/MeshletInstancing`), at most 1024
+  groups a dispatch (`crgpu.h`'s mesh grid, Metal's), so its packed groups
+  hold 3 instances where the original's hold up to 9. Taking it found
+  MeshletRender dispatching the dragon's 2,262 meshlets at once, past that
+  rule: fixed in the sample, the picture unchanged.
+- **MeshletCull and DynamicLOD wait on task shaders**: Carrottus GPU's Vulkan
+  device turns `taskShader` off and `CRGPU_FEATURE_MESH_SHADING` names
+  `meshShader` alone, so they wait on Part 7's task shader draft.
 
 ### Found taking the references (2026-11-30)
 
@@ -207,7 +263,9 @@ Milestones in order; each ends built and run on the build machine
 (Linux Vulkan here, card X64), every backend's code written, Windows and
 Metal recorded "Not verified yet" until their port passes.
 
-**M1. Foundation (no Carrottus change).**
+**M1. Foundation (no Carrottus change).** *Built on Linux 2026-11-30
+(crgpusamples 01, Parts 1 to 2b; `Framework/` in place of `common/`, card
+S81); not verified yet on Windows and Metal.*
 - A small shared library, `common/` (question Q2): the window (resizable,
   minimise, borderless fullscreen), arguments (`--device`, `--frames`,
   `--capture`, `--validation` once S3 exists), adapter choice by feature,
@@ -228,6 +286,9 @@ Metal recorded "Not verified yet" until their port passes.
 **M2. Portable now.** HelloWindow, HelloFrameBuffering, HelloBundles,
 Fullscreen, Multithreading, nBodyGravity, AsyncCommands (once read),
 MeshletCull, MeshletInstancing, DynamicLOD. DynamicIndexing on real BC1.
+*Built on Linux 2026-12-01 (Parts 2a, 6a to 6c): all but MeshletCull and
+DynamicLOD (waiting on draft S93) and AsyncCommands (out of scope); not
+verified yet on Windows and Metal.*
 Each one a Carrottus call first used is a Carrottus finding: a bug is
 fixed in carrottus; a missing call is a card.
 
@@ -239,10 +300,28 @@ and border colour, GPU-written draw counts, memory budget, occlusion
 queries and predication, pipeline caches, subgroup properties, HDR colour
 spaces, VRS, sparse resources. Drafts only; nothing built before approval.
 
+Drafted 2026-12-01 (crgpusamples 01, Part 7; cards S89 to S96, for
+approval): depth-only pipelines and the write mask
+(`crgpu_depth_only_pipeline_draft.h`), immutable samplers and the border
+colour (`crgpu_immutable_samplers_draft.h`), a GPU-written draw count
+(`crgpu_draw_indirect_count_draft.h`), the memory budget
+(`crgpu_memory_budget_draft.h`), task shaders (`crgpu_task_shaders_draft.h`),
+and the gaps the run's ports found: resources used on more than one queue
+(`crgpu_queue_sharing_draft.h`), the swap chain's frames in flight and
+present modes (`crgpu_swap_chain_frames_draft.h`), a buffer's largest range
+and const input arrays (`crgpu_uniform_range_draft.h`), all in carrottus.
+S3 and S2 (validation and messages) are a build waiting on S10's approved
+`cr_platform_error_draft.h`, not a draft. **Not drafted in this run**, in
+order: occlusion queries and predication, pipeline caches, subgroup
+properties, HDR colour spaces, VRS, sparse resources.
+
 **M4. The samples behind each approved draft,** as each lands: Predication,
 PipelineStateCache, HDR, SM6WaveIntrinsics, Residency, VRS,
 ReservedResources, and an MSAA and a stencil sample of our own (Microsoft
-has none; their features have no other sample here).
+has none; their features have no other sample here). *The MSAA and
+stencil samples (Multisample, StencilOutline) and SoftParticles built on
+Linux 2026-11-30 and 12-01 with A4, A5 and A11; not verified yet on
+Windows and Metal.*
 
 **M5. Ray tracing beyond queries.** RTAO by ray queries; then, with S12,
 LibrarySubobjects and the pipelines' forms of the three already ported.
