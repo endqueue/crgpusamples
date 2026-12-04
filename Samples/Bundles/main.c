@@ -138,15 +138,15 @@ static void hsl_to_rgb_f(float h, float s, float l, float out[3]) {
 static bool record_city_draws(
     crgpu_command_list target,
     crgpu_graphics_pipeline pipeline,
-    crgpu_buffer_view vertex_buffer_view,
-    crgpu_buffer_view index_buffer_view,
+    const crgpu_vertex_buffer_binding *vertex_binding,
+    crgpu_buffer index_buffer,
     uint32_t index_count,
     crgpu_descriptor_set frame_set,
     uint32_t cbv_stride) {
 	crgpu_command_list_bind_graphics_pipeline(target, pipeline);
 
-	crgpu_command_list_set_vertex_buffers(target, 0, 1, &vertex_buffer_view);
-	crgpu_command_list_set_index_buffer(target, index_buffer_view);
+	crgpu_command_list_set_vertex_buffers(target, 0, 1, vertex_binding);
+	crgpu_command_list_set_index_buffer(target, index_buffer, 0, INDEX_DATA_SIZE, CRGPU_FORMAT_R32_UINT);
 
 	for (uint32_t i = 0; i < CITY_OBJECT_COUNT; i++) {
 		const uint32_t offset = i * cbv_stride;
@@ -167,9 +167,8 @@ typedef struct Bundles {
 	float model_matrices[CITY_OBJECT_COUNT][16];
 	uint32_t index_count;
 	crgpu_buffer vertex_buffer;
-	crgpu_buffer_view vertex_buffer_view;
+	crgpu_vertex_buffer_binding vertex_binding;
 	crgpu_buffer index_buffer;
-	crgpu_buffer_view index_buffer_view;
 	crgpu_descriptor_set_layout cbv_layout;
 	crgpu_descriptor_pool cbv_pool;
 	sample_per_frame_buffer cbv_buffers;
@@ -302,7 +301,7 @@ static bool record_bundles(sample_app *app, Bundles *s, uint32_t width, uint32_t
 		}
 		crgpu_command_list_begin_bundle(s->bundles[f], &inheritance);
 		const bool recorded =
-		    record_city_draws(s->bundles[f], s->pipeline, s->vertex_buffer_view, s->index_buffer_view, s->index_count, s->frame_sets[f], s->cbv_stride);
+		    record_city_draws(s->bundles[f], s->pipeline, &s->vertex_binding, s->index_buffer, s->index_count, s->frame_sets[f], s->cbv_stride);
 		crgpu_command_list_end(s->bundles[f]);
 		if (!recorded)
 			return false;
@@ -332,27 +331,7 @@ static bool bundles_init(sample_app *app, void *user) {
 	sample_file_free(file);
 	if (!ok)
 		return false;
-	const crgpu_buffer_view_desc vertex_view_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = s->vertex_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = VERTEX_STRIDE,
-	    .size                      = VERTEX_DATA_SIZE,
-	};
-	const crgpu_buffer_view_desc index_view_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = s->index_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = 4,
-	    .size                      = INDEX_DATA_SIZE,
-	};
-	CR_RESULT result = crgpu_buffer_view_create(s->vertex_buffer, &vertex_view_desc, &s->vertex_buffer_view);
-	if ((result == CR_SUCCESS))
-		result = crgpu_buffer_view_create(s->index_buffer, &index_view_desc, &s->index_buffer_view);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_buffer_view_create: %s\n", cr_result_str(result));
-		return false;
-	}
+	s->vertex_binding = (crgpu_vertex_buffer_binding){.buffer = s->vertex_buffer, .offset = 0, .size = VERTEX_DATA_SIZE};
 	s->index_count = INDEX_DATA_SIZE / 4;
 
 	// Each building's constants: a slice of its frame's buffer, reached by
@@ -364,7 +343,7 @@ static bool bundles_init(sample_app *app, void *user) {
 	    .bindings      = {{.binding = 0, .descriptor_type = CRGPU_DESCRIPTOR_TYPE_UNIFORM_BUFFER_DYNAMIC, .count = 1, .stage_flags = CRGPU_SHADER_STAGE_VERTEX}},
 	    .binding_count = 1,
 	};
-	result = crgpu_descriptor_set_layout_create(device, &cbv_layout_desc, &s->cbv_layout);
+	CR_RESULT result = crgpu_descriptor_set_layout_create(device, &cbv_layout_desc, &s->cbv_layout);
 	if (CR_FAILED(result)) {
 		fprintf(stderr, "crgpu_descriptor_set_layout_create: %s\n", cr_result_str(result));
 		return false;
@@ -552,7 +531,7 @@ static bool bundles_render(sample_app *app, void *user, sample_frame *frame) {
 			return false;
 		}
 		crgpu_command_list_execute_bundle(cmd, s->bundles[frame->index]);
-	} else if (!record_city_draws(cmd, s->pipeline, s->vertex_buffer_view, s->index_buffer_view, s->index_count, s->frame_sets[frame->index],
+	} else if (!record_city_draws(cmd, s->pipeline, &s->vertex_binding, s->index_buffer, s->index_count, s->frame_sets[frame->index],
 	                              s->cbv_stride)) {
 		return false;
 	}
@@ -576,9 +555,7 @@ static void bundles_destroy(sample_app *app, void *user) {
 	sample_per_frame_buffer_destroy(&s->cbv_buffers);
 	crgpu_descriptor_pool_destroy(s->cbv_pool);
 	crgpu_descriptor_set_layout_destroy(s->cbv_layout);
-	crgpu_buffer_view_destroy(s->index_buffer_view);
 	crgpu_buffer_destroy(s->index_buffer);
-	crgpu_buffer_view_destroy(s->vertex_buffer_view);
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 

@@ -96,7 +96,6 @@ typedef struct NBody {
 	crgpu_command_queue compute_queue;
 
 	crgpu_buffer particles[2];
-	crgpu_buffer_view particle_views[2];
 	crgpu_buffer compute_constants;
 	sample_per_frame_buffer draw_constants;
 
@@ -222,16 +221,6 @@ static bool create_particles(sample_app *app, NBody *s) {
 		    .debug_name  = names[i],
 		};
 		result = crgpu_buffer_create(device, &desc, &s->particles[i]);
-		if ((result == CR_SUCCESS)) {
-			const crgpu_buffer_view_desc view_desc = {
-			    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-			    .parent_buffer             = s->particles[i],
-			    .offset_from_parent_buffer = 0,
-			    .stride                    = sizeof(Particle),
-			    .size                      = size,
-			};
-			result = crgpu_buffer_view_create(s->particles[i], &view_desc, &s->particle_views[i]);
-		}
 	}
 	crgpu_command_list cmd = NULL;
 	if (CR_FAILED(result) || !sample_one_time_begin(app, &cmd)) {
@@ -746,8 +735,8 @@ static bool nbody_render(sample_app *app, void *user, sample_frame *frame) {
 	const CRGPU_SCISSOR_RECT scissor = {.x = 0, .y = 0, .width = frame->width, .height = frame->height};
 	crgpu_command_list_set_viewports(cmd, 0, 1, &viewport);
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
-	crgpu_buffer_view views[1] = {s->particle_views[drawn]};
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, views);
+	const crgpu_vertex_buffer_binding binding = {.buffer = s->particles[drawn], .offset = 0, .size = (uint64_t) PADDED_PARTICLE_COUNT * sizeof(Particle)};
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &binding);
 	crgpu_command_list_draw_instanced(cmd, 6, PARTICLE_COUNT, 0, 0);
 	crgpu_command_list_end_rendering(cmd);
 	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -785,7 +774,6 @@ static void nbody_destroy(sample_app *app, void *user) {
 	crgpu_descriptor_set_layout_destroy(s->compute_set_layout);
 	crgpu_buffer_destroy(s->compute_constants);
 	for (uint32_t i = 0; i < 2; ++i) {
-		crgpu_buffer_view_destroy(s->particle_views[i]);
 		crgpu_buffer_destroy(s->particles[i]);
 	}
 }

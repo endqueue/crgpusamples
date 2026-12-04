@@ -272,7 +272,7 @@ typedef struct SmallResources {
 	crgpu_buffer staging;
 	crgpu_heap vertex_heap;
 	crgpu_buffer vertex_buffer;
-	crgpu_buffer_view vertex_buffer_view;
+	crgpu_vertex_buffer_binding vertex_binding;
 	crgpu_sampler sampler;
 	crgpu_descriptor_set_layout set_layout;
 	crgpu_descriptor_pool descriptor_pool;
@@ -441,15 +441,7 @@ static bool resources_init(sample_app *app, void *user) {
 		if (!check(crgpu_buffer_create_placed(s->vertex_heap, 0, &vertex_buffer_desc, &s->vertex_buffer), "crgpu_buffer_create_placed (vertices)"))
 			return false;
 	}
-	const crgpu_buffer_view_desc vertex_buffer_view_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = s->vertex_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = sizeof(Vertex),
-	    .size                      = sizeof(s->quad_vertices),
-	};
-	if (!check(crgpu_buffer_view_create(s->vertex_buffer, &vertex_buffer_view_desc, &s->vertex_buffer_view), "crgpu_buffer_view_create"))
-		return false;
+	s->vertex_binding = (crgpu_vertex_buffer_binding){.buffer = s->vertex_buffer, .offset = 0, .size = sizeof(s->quad_vertices)};
 
 	// The first upload: vertices and textures.
 	crgpu_command_list cmd = NULL;
@@ -606,7 +598,7 @@ static bool resources_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_viewports(cmd, 0, 1, &viewport);
 	const CRGPU_SCISSOR_RECT scissor = {.x = 0, .y = 0, .width = (float) frame->width, .height = (float) frame->height};
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_buffer_view);
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_binding);
 	for (uint32_t n = 0; n < TEXTURE_COUNT; n++) {
 		crgpu_command_list_bind_graphics_descriptor_sets(cmd, s->pipeline, 0, &s->texture_sets[n], 1);
 		crgpu_command_list_draw(cmd, 4, n * 4);
@@ -627,7 +619,6 @@ static void resources_destroy(sample_app *app, void *user) {
 	crgpu_descriptor_set_layout_destroy(s->set_layout);
 	crgpu_sampler_destroy(s->sampler);
 	destroy_textures(&s->textures);
-	crgpu_buffer_view_destroy(s->vertex_buffer_view);
 	crgpu_buffer_destroy(s->vertex_buffer);
 	crgpu_heap_destroy(s->vertex_heap);
 	crgpu_buffer_destroy(s->staging);

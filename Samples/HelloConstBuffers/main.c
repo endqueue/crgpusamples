@@ -45,7 +45,7 @@ typedef struct SceneConstantBuffer {
 
 typedef struct HelloConstBuffers {
 	crgpu_buffer vertex_buffer;
-	crgpu_buffer_view vertex_buffer_view;
+	crgpu_vertex_buffer_binding vertex_binding;
 	sample_per_frame_buffer scene_buffers;
 	crgpu_descriptor_set_layout set_layout;
 	crgpu_descriptor_pool descriptor_pool;
@@ -90,18 +90,7 @@ static bool hello_init(sample_app *app, void *user) {
 		fprintf(stderr, "crgpu_buffer_flush: %s\n", cr_result_str(result));
 		return false;
 	}
-	const crgpu_buffer_view_desc vertex_buffer_view_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = s->vertex_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = sizeof(Vertex),
-	    .size                      = sizeof(vertices),
-	};
-	result = crgpu_buffer_view_create(s->vertex_buffer, &vertex_buffer_view_desc, &s->vertex_buffer_view);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_buffer_view_create: %s\n", cr_result_str(result));
-		return false;
-	}
+	s->vertex_binding = (crgpu_vertex_buffer_binding){.buffer = s->vertex_buffer, .offset = 0, .size = sizeof(vertices)};
 
 	// The scene's uniform buffer, one a frame slot, each kept mapped for its
 	// life (the original maps its one buffer once and never unmaps it).
@@ -242,7 +231,7 @@ static bool hello_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_viewports(cmd, 0, 1, &viewport);
 	const CRGPU_SCISSOR_RECT scissor = {.x = 0, .y = 0, .width = (float) frame->width, .height = (float) frame->height};
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_buffer_view);
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_binding);
 	crgpu_command_list_draw(cmd, 3, 0);
 	crgpu_command_list_end_rendering(cmd);
 	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -259,7 +248,6 @@ static void hello_destroy(sample_app *app, void *user) {
 	crgpu_descriptor_pool_destroy(s->descriptor_pool);
 	crgpu_descriptor_set_layout_destroy(s->set_layout);
 	sample_per_frame_buffer_destroy(&s->scene_buffers);
-	crgpu_buffer_view_destroy(s->vertex_buffer_view);
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 

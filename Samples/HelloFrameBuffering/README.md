@@ -31,7 +31,7 @@ buffer and pipeline serve every slot, as the original's do.
 
 Carrottus calls, beside the framework's: as HelloTriangle's
 (`crgpu_buffer_create`, `_map`/`_flush`/`_unmap`,
-`crgpu_buffer_view_create`, `crgpu_graphics_pipeline_create`, the
+`crgpu_command_list_set_vertex_buffers`, `crgpu_graphics_pipeline_create`, the
 barrier, the pass and the draw); the framework's frame loop adds
 `crgpu_fence_create`, `crgpu_fence_wait`, `crgpu_command_allocator_reset`
 and `crgpu_command_queue_submit` with a signal value.

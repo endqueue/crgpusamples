@@ -63,11 +63,11 @@ typedef struct SoftParticles {
 	bool hard; // --hard-particles
 	double time;
 	crgpu_buffer scene_buffer;
-	crgpu_buffer_view scene_view;
+	crgpu_vertex_buffer_binding scene_binding;
 	crgpu_buffer corner_buffer;
-	crgpu_buffer_view corner_view;
+	crgpu_vertex_buffer_binding corner_binding;
 	crgpu_buffer particle_buffer;
-	crgpu_buffer_view particle_view;
+	crgpu_vertex_buffer_binding particle_binding;
 	crgpu_shader_module scene_vert;
 	crgpu_shader_module scene_frag;
 	crgpu_shader_module particle_vert;
@@ -82,9 +82,10 @@ typedef struct SoftParticles {
 	crgpu_image_view depth_sampled_view; // the depth the puffs read
 } SoftParticles;
 
-// An upload buffer holding `size` bytes of `data`, and a view of it.
-static bool create_vertex_buffer(sample_app *app, const void *data, uint64_t size, uint64_t stride, const char *name, crgpu_buffer *out_buffer,
-                                 crgpu_buffer_view *out_view) {
+// An upload buffer holding `size` bytes of `data`, and its binding: the whole
+// buffer.
+static bool create_vertex_buffer(sample_app *app, const void *data, uint64_t size, const char *name, crgpu_buffer *out_buffer,
+                                 crgpu_vertex_buffer_binding *out_binding) {
 	const crgpu_buffer_desc desc = {
 	    .base        = {CR_STRUCT_TYPE_GPU_BUFFER_DESC, NULL},
 	    .usage       = CRGPU_BUFFER_USAGE_VERTEX,
@@ -110,18 +111,7 @@ static bool create_vertex_buffer(sample_app *app, const void *data, uint64_t siz
 		fprintf(stderr, "crgpu_buffer_flush (%s): %s\n", name, cr_result_str(result));
 		return false;
 	}
-	const crgpu_buffer_view_desc view_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = *out_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = stride,
-	    .size                      = size,
-	};
-	result = crgpu_buffer_view_create(*out_buffer, &view_desc, out_view);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_buffer_view_create (%s): %s\n", name, cr_result_str(result));
-		return false;
-	}
+	*out_binding = (crgpu_vertex_buffer_binding){.buffer = *out_buffer, .offset = 0, .size = size};
 	return true;
 }
 
@@ -151,11 +141,11 @@ static bool create_geometry(sample_app *app, SoftParticles *s) {
 	quad(scene + 0, -1.0f, -1.0f, 0.15f, 1.0f, 0.25f, 0.80f, floor_near, floor_far);
 	quad(scene + 6, -1.0f, 0.25f, 0.80f, 1.0f, 1.0f, 0.80f, wall_low, wall_high);
 	quad(scene + 12, -0.12f, -0.30f, 0.50f, 0.12f, 0.75f, 0.50f, pillar_low, pillar_top);
-	if (!create_vertex_buffer(app, scene, sizeof(scene), sizeof(SceneVertex), "scene", &s->scene_buffer, &s->scene_view))
+	if (!create_vertex_buffer(app, scene, sizeof(scene), "scene", &s->scene_buffer, &s->scene_binding))
 		return false;
 
 	const float corners[6][2] = {{-1, -1}, {1, -1}, {1, 1}, {-1, -1}, {1, 1}, {-1, 1}};
-	if (!create_vertex_buffer(app, corners, sizeof(corners), 2 * sizeof(float), "particle corners", &s->corner_buffer, &s->corner_view))
+	if (!create_vertex_buffer(app, corners, sizeof(corners), "particle corners", &s->corner_buffer, &s->corner_binding))
 		return false;
 
 	// The puffs, from the framework's generator with a fixed seed (the same
@@ -175,7 +165,7 @@ static bool create_geometry(sample_app *app, SoftParticles *s) {
             {sample_random_float(&random), 0.06f + 0.08f * sample_random_float(&random), 0.50f, 0.0f},
         };
 	}
-	return create_vertex_buffer(app, particles, sizeof(particles), sizeof(Particle), "particles", &s->particle_buffer, &s->particle_view);
+	return create_vertex_buffer(app, particles, sizeof(particles), "particles", &s->particle_buffer, &s->particle_binding);
 }
 
 // The depth image at the back buffers' size, sampled as well as rendered
@@ -412,7 +402,7 @@ static bool particles_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_viewports(cmd, 0, 1, &viewport);
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
 	crgpu_command_list_bind_graphics_pipeline(cmd, s->scene_pipeline);
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->scene_view);
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->scene_binding);
 	crgpu_command_list_draw(cmd, SCENE_VERTEX_COUNT, 0);
 	crgpu_command_list_end_rendering(cmd);
 
@@ -436,8 +426,8 @@ static bool particles_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
 	crgpu_command_list_bind_graphics_pipeline(cmd, s->particle_pipeline);
 	crgpu_command_list_bind_graphics_descriptor_sets(cmd, s->particle_pipeline, 0, &s->set, 1);
-	crgpu_buffer_view views[2] = {s->corner_view, s->particle_view};
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 2, views);
+	const crgpu_vertex_buffer_binding bindings[2] = {s->corner_binding, s->particle_binding};
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 2, bindings);
 	const ParticlePush push = {{(float) s->time, (float) frame->width / (float) frame->height, s->hard ? 0.0f : FADE, 0.0f}};
 	crgpu_command_list_push_graphics_constants(cmd, s->particle_pipeline, 0, sizeof(push), &push);
 	crgpu_command_list_draw_instanced(cmd, 6, PARTICLE_COUNT, 0, 0);
@@ -473,11 +463,8 @@ static void particles_destroy(sample_app *app, void *user) {
 	crgpu_shader_module_destroy(s->particle_vert);
 	crgpu_shader_module_destroy(s->scene_frag);
 	crgpu_shader_module_destroy(s->scene_vert);
-	crgpu_buffer_view_destroy(s->particle_view);
 	crgpu_buffer_destroy(s->particle_buffer);
-	crgpu_buffer_view_destroy(s->corner_view);
 	crgpu_buffer_destroy(s->corner_buffer);
-	crgpu_buffer_view_destroy(s->scene_view);
 	crgpu_buffer_destroy(s->scene_buffer);
 }
 

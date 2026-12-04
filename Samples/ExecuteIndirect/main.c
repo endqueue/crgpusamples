@@ -83,9 +83,8 @@ typedef struct ExecuteIndirect {
 	SceneConstantBuffer scene[TRIANGLE_COUNT];
 
 	crgpu_buffer vertex_buffer;
-	crgpu_buffer_view vertex_buffer_view;
+	crgpu_vertex_buffer_binding vertex_binding;
 	sample_per_frame_buffer scene_buffers;
-	crgpu_buffer_view scene_buffer_views[SAMPLE_MAX_FRAMES_IN_FLIGHT];
 	crgpu_buffer projection_buffer;
 	crgpu_buffer input_commands_buffer;
 	crgpu_buffer output_commands_buffers[SAMPLE_MAX_FRAMES_IN_FLIGHT];
@@ -192,18 +191,8 @@ static bool indirect_init(sample_app *app, void *user) {
 	};
 	if (!create_filled_buffer(device, CRGPU_BUFFER_USAGE_VERTEX, vertices, sizeof(vertices), "triangle vertices", &s->vertex_buffer))
 		return false;
-	const crgpu_buffer_view_desc vertex_buffer_view_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = s->vertex_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = sizeof(Vertex),
-	    .size                      = sizeof(vertices),
-	};
-	CR_RESULT result = crgpu_buffer_view_create(s->vertex_buffer, &vertex_buffer_view_desc, &s->vertex_buffer_view);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_buffer_view_create (vertices): %s\n", cr_result_str(result));
-		return false;
-	}
+	s->vertex_binding = (crgpu_vertex_buffer_binding){.buffer = s->vertex_buffer, .offset = 0, .size = sizeof(vertices)};
+	CR_RESULT result = CR_SUCCESS;
 
 	// Each triangle's animated state: read by the compute pass as a uniform
 	// buffer (the culling test) and by the graphics pass as a per-instance
@@ -223,20 +212,6 @@ static bool indirect_init(sample_app *app, void *user) {
 	}
 	if (!sample_per_frame_buffer_create(app, CRGPU_BUFFER_USAGE_UNIFORM | CRGPU_BUFFER_USAGE_VERTEX, sizeof(s->scene), "scene", &s->scene_buffers))
 		return false;
-	for (uint32_t i = 0; i < frames; ++i) {
-		const crgpu_buffer_view_desc view_desc = {
-		    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-		    .parent_buffer             = s->scene_buffers.buffers[i],
-		    .offset_from_parent_buffer = 0,
-		    .stride                    = sizeof(SceneConstantBuffer),
-		    .size                      = sizeof(s->scene),
-		};
-		result = crgpu_buffer_view_create(s->scene_buffers.buffers[i], &view_desc, &s->scene_buffer_views[i]);
-		if (CR_FAILED(result)) {
-			fprintf(stderr, "crgpu_buffer_view_create (scene): %s\n", cr_result_str(result));
-			return false;
-		}
-	}
 
 	// The projection: one uniform, the same for every triangle, written
 	// again when the aspect changes.
@@ -539,8 +514,12 @@ static bool indirect_render(sample_app *app, void *user, sample_frame *frame) {
 	    .height = height,
 	};
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, s->enable_culling ? &culling_scissor : &full_scissor);
-	crgpu_buffer_view vertex_buffer_views[2] = {s->vertex_buffer_view, s->scene_buffer_views[frame->index]};
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 2, vertex_buffer_views);
+	// The per-instance slot: this frame slot's scene buffer, whole.
+	const crgpu_vertex_buffer_binding vertex_bindings[2] = {
+	    s->vertex_binding,
+	    {.buffer = s->scene_buffers.buffers[frame->index], .offset = 0, .size = sizeof(s->scene)},
+	};
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 2, vertex_bindings);
 	// One call where the device takes TRIANGLE_COUNT draws in one (a device
 	// with CRGPU_FEATURE_MULTI_DRAW_INDIRECT), else as many as its
 	// max_draw_indirect_count needs, at advancing offsets.
@@ -582,12 +561,10 @@ static void indirect_destroy(sample_app *app, void *user) {
 	crgpu_descriptor_set_layout_destroy(s->compute_set_layout);
 	for (uint32_t i = 0; i < SAMPLE_MAX_FRAMES_IN_FLIGHT; ++i) {
 		crgpu_buffer_destroy(s->output_commands_buffers[i]);
-		crgpu_buffer_view_destroy(s->scene_buffer_views[i]);
 	}
 	sample_per_frame_buffer_destroy(&s->scene_buffers);
 	crgpu_buffer_destroy(s->input_commands_buffer);
 	crgpu_buffer_destroy(s->projection_buffer);
-	crgpu_buffer_view_destroy(s->vertex_buffer_view);
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 

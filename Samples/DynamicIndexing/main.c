@@ -175,9 +175,8 @@ typedef struct DynamicIndexing {
 	float model_matrices[CITY_MATERIAL_COUNT][16];
 	uint32_t index_count;
 	crgpu_buffer vertex_buffer;
-	crgpu_buffer_view vertex_buffer_view;
+	crgpu_vertex_buffer_binding vertex_binding;
 	crgpu_buffer index_buffer;
-	crgpu_buffer_view index_buffer_view;
 	crgpu_image diffuse_image;
 	crgpu_image_view diffuse_view;
 	uint32_t diffuse_bindless_index;
@@ -462,27 +461,7 @@ static bool indexing_init(sample_app *app, void *user) {
 	sample_file_free(file);
 	if (!ok)
 		return false;
-	const crgpu_buffer_view_desc vertex_view_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = s->vertex_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = VERTEX_STRIDE,
-	    .size                      = VERTEX_DATA_SIZE,
-	};
-	const crgpu_buffer_view_desc index_view_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = s->index_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = 4,
-	    .size                      = INDEX_DATA_SIZE,
-	};
-	CR_RESULT result = crgpu_buffer_view_create(s->vertex_buffer, &vertex_view_desc, &s->vertex_buffer_view);
-	if ((result == CR_SUCCESS))
-		result = crgpu_buffer_view_create(s->index_buffer, &index_view_desc, &s->index_buffer_view);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_buffer_view_create: %s\n", cr_result_str(result));
-		return false;
-	}
+	s->vertex_binding = (crgpu_vertex_buffer_binding){.buffer = s->vertex_buffer, .offset = 0, .size = VERTEX_DATA_SIZE};
 	s->index_count = INDEX_DATA_SIZE / 4;
 
 	const crgpu_sampler_desc sampler_desc = {
@@ -496,7 +475,7 @@ static bool indexing_init(sample_app *app, void *user) {
 	    .max_lod        = 1000.0f,
 	    .max_anisotropy = 1.0f,
 	};
-	result = crgpu_sampler_create(device, &sampler_desc, &s->sampler);
+	CR_RESULT result = crgpu_sampler_create(device, &sampler_desc, &s->sampler);
 	if (CR_FAILED(result)) {
 		fprintf(stderr, "crgpu_sampler_create: %s\n", cr_result_str(result));
 		return false;
@@ -687,8 +666,8 @@ static bool indexing_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_viewports(cmd, 0, 1, &viewport);
 	const CRGPU_SCISSOR_RECT scissor = {.x = 0, .y = 0, .width = (float) frame->width, .height = (float) frame->height};
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_buffer_view);
-	crgpu_command_list_set_index_buffer(cmd, s->index_buffer_view);
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_binding);
+	crgpu_command_list_set_index_buffer(cmd, s->index_buffer, 0, INDEX_DATA_SIZE, CRGPU_FORMAT_R32_UINT);
 	for (uint32_t i = 0; i < CITY_MATERIAL_COUNT; i++) {
 		const PushConstants pc = {.diffuse_index = s->diffuse_bindless_index, .material_index = s->material_bindless_index[i]};
 		crgpu_command_list_push_graphics_constants(cmd, s->pipeline, 0, sizeof(pc), &pc);
@@ -731,9 +710,7 @@ static void indexing_destroy(sample_app *app, void *user) {
 	crgpu_image_destroy(s->diffuse_image);
 	for (uint32_t i = 0; i < CITY_MATERIAL_COUNT + 1; i++)
 		crgpu_buffer_destroy(s->staging_buffers[i]);
-	crgpu_buffer_view_destroy(s->index_buffer_view);
 	crgpu_buffer_destroy(s->index_buffer);
-	crgpu_buffer_view_destroy(s->vertex_buffer_view);
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 

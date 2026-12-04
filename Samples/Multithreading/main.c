@@ -116,8 +116,7 @@ typedef struct Multithreading {
 
 	crgpu_buffer vertex_buffer;
 	crgpu_buffer index_buffer;
-	crgpu_buffer_view vertex_view;
-	crgpu_buffer_view index_view;
+	crgpu_vertex_buffer_binding vertex_binding;
 	crgpu_image textures[SQUIDROOM_TEXTURE_COUNT];
 	crgpu_image_view texture_views[SQUIDROOM_TEXTURE_COUNT];
 	crgpu_sampler wrap_sampler;
@@ -426,27 +425,7 @@ static bool load_scene(sample_app *app, Multithreading *s) {
 	sample_file_free(file);
 	if (!ok)
 		return false;
-	const crgpu_buffer_view_desc vertex_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = s->vertex_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = SQUIDROOM_VERTEX_STRIDE,
-	    .size                      = SQUIDROOM_VERTEX_DATA_SIZE,
-	};
-	const crgpu_buffer_view_desc index_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = s->index_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = 4,
-	    .size                      = SQUIDROOM_INDEX_DATA_SIZE,
-	};
-	CR_RESULT result = crgpu_buffer_view_create(s->vertex_buffer, &vertex_desc, &s->vertex_view);
-	if ((result == CR_SUCCESS))
-		result = crgpu_buffer_view_create(s->index_buffer, &index_desc, &s->index_view);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_buffer_view_create: %s\n", cr_result_str(result));
-		return false;
-	}
+	s->vertex_binding = (crgpu_vertex_buffer_binding){.buffer = s->vertex_buffer, .offset = 0, .size = SQUIDROOM_VERTEX_DATA_SIZE};
 	return true;
 }
 
@@ -758,9 +737,8 @@ static void set_common_state(Multithreading *s, crgpu_command_list cmd) {
 	const CRGPU_SCISSOR_RECT scissor = {.x = 0, .y = 0, .width = WINDOW_WIDTH, .height = WINDOW_HEIGHT};
 	crgpu_command_list_set_viewports(cmd, 0, 1, &viewport);
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
-	crgpu_buffer_view vertex_views[1] = {s->vertex_view};
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, vertex_views);
-	crgpu_command_list_set_index_buffer(cmd, s->index_view);
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_binding);
+	crgpu_command_list_set_index_buffer(cmd, s->index_buffer, 0, SQUIDROOM_INDEX_DATA_SIZE, CRGPU_FORMAT_R32_UINT);
 }
 
 // Worker `index`'s share of a frame: every NUM_CONTEXTS-th draw, from its
@@ -1151,8 +1129,6 @@ static void mt_destroy(sample_app *app, void *user) {
 		crgpu_image_view_destroy(s->texture_views[i]);
 		crgpu_image_destroy(s->textures[i]);
 	}
-	crgpu_buffer_view_destroy(s->index_view);
-	crgpu_buffer_view_destroy(s->vertex_view);
 	crgpu_buffer_destroy(s->index_buffer);
 	crgpu_buffer_destroy(s->vertex_buffer);
 }

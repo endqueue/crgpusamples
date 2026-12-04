@@ -69,7 +69,7 @@ typedef struct StencilOutline {
 	CRGPU_FORMAT depth_format;
 	Shape shapes[SHAPE_COUNT];
 	crgpu_buffer vertex_buffer;
-	crgpu_buffer_view vertex_buffer_view;
+	crgpu_vertex_buffer_binding vertex_binding;
 	crgpu_shader_module vertex_module;
 	crgpu_shader_module fragment_module;
 	crgpu_graphics_pipeline shape_pipeline;
@@ -146,18 +146,7 @@ static bool create_vertices(sample_app *app, StencilOutline *s) {
 		fprintf(stderr, "crgpu_buffer_flush (vertices): %s\n", cr_result_str(result));
 		return false;
 	}
-	const crgpu_buffer_view_desc view_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = s->vertex_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = 2 * sizeof(float),
-	    .size                      = sizeof(vertices),
-	};
-	result = crgpu_buffer_view_create(s->vertex_buffer, &view_desc, &s->vertex_buffer_view);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_buffer_view_create: %s\n", cr_result_str(result));
-		return false;
-	}
+	s->vertex_binding = (crgpu_vertex_buffer_binding){.buffer = s->vertex_buffer, .offset = 0, .size = sizeof(vertices)};
 	return true;
 }
 
@@ -355,7 +344,7 @@ static bool outline_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_viewports(cmd, 0, 1, &viewport);
 	const CRGPU_SCISSOR_RECT scissor = {.x = 0, .y = 0, .width = (float) frame->width, .height = (float) frame->height};
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_buffer_view);
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_binding);
 
 	// Each shape writes its own number.
 	crgpu_command_list_bind_graphics_pipeline(cmd, s->shape_pipeline);
@@ -397,7 +386,6 @@ static void outline_destroy(sample_app *app, void *user) {
 	crgpu_graphics_pipeline_destroy(s->shape_pipeline);
 	crgpu_shader_module_destroy(s->fragment_module);
 	crgpu_shader_module_destroy(s->vertex_module);
-	crgpu_buffer_view_destroy(s->vertex_buffer_view);
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 

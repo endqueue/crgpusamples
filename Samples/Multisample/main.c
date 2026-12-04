@@ -64,7 +64,7 @@ typedef struct Multisample {
 	double time;
 	Plant plants[LEAF_COUNT + BLADE_COUNT];
 	crgpu_buffer vertex_buffer;
-	crgpu_buffer_view vertex_buffer_view;
+	crgpu_vertex_buffer_binding vertex_binding;
 	crgpu_shader_module vertex_module;
 	crgpu_shader_module fragment_module;
 	crgpu_graphics_pipeline pipelines[COUNTS]; // one a count, NULL where unreported
@@ -143,18 +143,7 @@ static bool create_vertices(sample_app *app, Multisample *s) {
 		fprintf(stderr, "crgpu_buffer_flush (corners): %s\n", cr_result_str(result));
 		return false;
 	}
-	const crgpu_buffer_view_desc view_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = s->vertex_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = 2 * sizeof(float),
-	    .size                      = sizeof(corners),
-	};
-	result = crgpu_buffer_view_create(s->vertex_buffer, &view_desc, &s->vertex_buffer_view);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_buffer_view_create: %s\n", cr_result_str(result));
-		return false;
-	}
+	s->vertex_binding = (crgpu_vertex_buffer_binding){.buffer = s->vertex_buffer, .offset = 0, .size = sizeof(corners)};
 	return true;
 }
 
@@ -419,7 +408,7 @@ static bool multisample_render(sample_app *app, void *user, sample_frame *frame)
 	crgpu_command_list_set_viewports(cmd, 0, 1, &viewport);
 	const CRGPU_SCISSOR_RECT scissor = {.x = 0, .y = 0, .width = (float) frame->width, .height = (float) frame->height};
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_buffer_view);
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_binding);
 
 	// The pipeline of the pass's own count: another count is undefined
 	// (crgpu_graphics_pipeline_multisample_desc).
@@ -460,7 +449,6 @@ static void multisample_destroy(sample_app *app, void *user) {
 		crgpu_graphics_pipeline_destroy(s->pipelines[i]);
 	crgpu_shader_module_destroy(s->fragment_module);
 	crgpu_shader_module_destroy(s->vertex_module);
-	crgpu_buffer_view_destroy(s->vertex_buffer_view);
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 

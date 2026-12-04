@@ -16,7 +16,7 @@ cleared, drawn into and handed back to the swap chain.
 Carrottus calls, beside the framework's (`Framework/`: the instance,
 device, swap chain and frames in flight):
 `crgpu_buffer_create`, `crgpu_buffer_map`/`_flush`/`_unmap`,
-`crgpu_buffer_view_create`, `crgpu_graphics_pipeline_create`,
+`crgpu_command_list_set_vertex_buffers` (a range of the buffer, no view), `crgpu_graphics_pipeline_create`,
 `crgpu_command_list_image_barrier_view`, `crgpu_command_list_begin_rendering`/
 `_end_rendering`, `crgpu_command_list_set_viewports`, `_set_scissor_rects`,
 `_set_vertex_buffers`, `_bind_graphics_pipeline`, `crgpu_command_list_draw`.

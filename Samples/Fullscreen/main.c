@@ -93,9 +93,9 @@ typedef struct Fullscreen {
 	uint32_t resolution_index;
 
 	crgpu_buffer scene_vertex_buffer;
-	crgpu_buffer_view scene_vertex_view;
+	crgpu_vertex_buffer_binding scene_vertex_binding;
 	crgpu_buffer post_vertex_buffer;
-	crgpu_buffer_view post_vertex_view;
+	crgpu_vertex_buffer_binding post_vertex_binding;
 
 	sample_per_frame_buffer scene_buffers;
 	SceneConstantBuffer scene;
@@ -120,9 +120,10 @@ typedef struct Fullscreen {
 	crgpu_graphics_pipeline post_pipeline;
 } Fullscreen;
 
-// A vertex buffer in UPLOAD memory, written once, and its view.
-static bool create_vertex_buffer(sample_app *app, const void *data, uint64_t size, uint32_t stride, const char *name, crgpu_buffer *out_buffer,
-                                 crgpu_buffer_view *out_view) {
+// A vertex buffer in UPLOAD memory, written once, and its binding: the whole
+// buffer.
+static bool create_vertex_buffer(sample_app *app, const void *data, uint64_t size, const char *name, crgpu_buffer *out_buffer,
+                                 crgpu_vertex_buffer_binding *out_binding) {
 	const crgpu_buffer_desc buffer_desc = {
 	    .base        = {CR_STRUCT_TYPE_GPU_BUFFER_DESC, NULL},
 	    .usage       = CRGPU_BUFFER_USAGE_VERTEX,
@@ -145,18 +146,7 @@ static bool create_vertex_buffer(sample_app *app, const void *data, uint64_t siz
 		fprintf(stderr, "%s: crgpu_buffer_flush: %s\n", name, cr_result_str(result));
 		return false;
 	}
-	const crgpu_buffer_view_desc view_desc = {
-	    .base                      = {CR_STRUCT_TYPE_GPU_BUFFER_VIEW_DESC, NULL},
-	    .parent_buffer             = *out_buffer,
-	    .offset_from_parent_buffer = 0,
-	    .stride                    = stride,
-	    .size                      = size,
-	};
-	result = crgpu_buffer_view_create(*out_buffer, &view_desc, out_view);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "%s: crgpu_buffer_view_create: %s\n", name, cr_result_str(result));
-		return false;
-	}
+	*out_binding = (crgpu_vertex_buffer_binding){.buffer = *out_buffer, .offset = 0, .size = size};
 	return true;
 }
 
@@ -439,10 +429,10 @@ static bool fullscreen_init(sample_app *app, void *user) {
 	    {{1.0f, -1.0f, 0.0f, 1.0f}, {1.0f, 0.0f}},
 	    {{1.0f, 1.0f, 0.0f, 1.0f}, {1.0f, 1.0f}},
 	};
-	if (!create_vertex_buffer(app, scene_vertices, sizeof(scene_vertices), sizeof(SceneVertex), "scene vertices", &s->scene_vertex_buffer,
-	                          &s->scene_vertex_view) ||
-	    !create_vertex_buffer(app, post_vertices, sizeof(post_vertices), sizeof(PostVertex), "post vertices", &s->post_vertex_buffer,
-	                          &s->post_vertex_view))
+	if (!create_vertex_buffer(app, scene_vertices, sizeof(scene_vertices), "scene vertices", &s->scene_vertex_buffer,
+	                          &s->scene_vertex_binding) ||
+	    !create_vertex_buffer(app, post_vertices, sizeof(post_vertices), "post vertices", &s->post_vertex_buffer,
+	                          &s->post_vertex_binding))
 		return false;
 	return create_descriptors(app, s) && create_pipelines(app, s) && create_scene_image(app, s);
 }
@@ -616,7 +606,7 @@ static bool fullscreen_render(sample_app *app, void *user, sample_frame *frame) 
 	const CRGPU_SCISSOR_RECT scene_scissor = {.x = 0, .y = 0, .width = (float) r.width, .height = (float) r.height};
 	crgpu_command_list_set_viewports(cmd, 0, 1, &scene_viewport);
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scene_scissor);
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->scene_vertex_view);
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->scene_vertex_binding);
 	crgpu_command_list_draw(cmd, 4, 0);
 	crgpu_command_list_end_rendering(cmd);
 
@@ -642,7 +632,7 @@ static bool fullscreen_render(sample_app *app, void *user, sample_frame *frame) 
 	post_view_and_scissor(s, frame->width, frame->height, &post_viewport, &post_scissor);
 	crgpu_command_list_set_viewports(cmd, 0, 1, &post_viewport);
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &post_scissor);
-	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->post_vertex_view);
+	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->post_vertex_binding);
 	crgpu_command_list_draw(cmd, 4, 0);
 	crgpu_command_list_end_rendering(cmd);
 	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
@@ -665,9 +655,7 @@ static void fullscreen_destroy(sample_app *app, void *user) {
 	crgpu_descriptor_set_layout_destroy(s->post_set_layout);
 	crgpu_descriptor_set_layout_destroy(s->scene_set_layout);
 	sample_per_frame_buffer_destroy(&s->scene_buffers);
-	crgpu_buffer_view_destroy(s->post_vertex_view);
 	crgpu_buffer_destroy(s->post_vertex_buffer);
-	crgpu_buffer_view_destroy(s->scene_vertex_view);
 	crgpu_buffer_destroy(s->scene_vertex_buffer);
 }
 
