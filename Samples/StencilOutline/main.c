@@ -389,7 +389,7 @@ static void outline_destroy(sample_app *app, void *user) {
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(StencilOutline) {
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU StencilOutline",
 	    .width              = 1280,
@@ -409,7 +409,7 @@ int main(int argc, char **argv) {
 	    .render         = outline_render,
 	    .destroy        = outline_destroy,
 	};
-	StencilOutline state;
+	static StencilOutline state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

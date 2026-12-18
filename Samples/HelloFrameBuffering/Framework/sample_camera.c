@@ -90,35 +90,40 @@ void sample_camera_update(sample_camera *camera, float elapsed_seconds) {
 	update_look(camera);
 }
 
-void sample_camera_on_key(sample_camera *camera, const SDL_KeyboardEvent *event) {
+void sample_camera_on_key(sample_camera *camera, const sample_key_event *event) {
 	const bool down = event->down;
-	switch (event->scancode) {
-	case SDL_SCANCODE_W: camera->keys[KEY_W] = down; break;
-	case SDL_SCANCODE_A: camera->keys[KEY_A] = down; break;
-	case SDL_SCANCODE_S: camera->keys[KEY_S] = down; break;
-	case SDL_SCANCODE_D: camera->keys[KEY_D] = down; break;
-	case SDL_SCANCODE_LEFT: camera->keys[KEY_LEFT] = down; break;
-	case SDL_SCANCODE_RIGHT: camera->keys[KEY_RIGHT] = down; break;
-	case SDL_SCANCODE_UP: camera->keys[KEY_UP] = down; break;
-	case SDL_SCANCODE_DOWN: camera->keys[KEY_DOWN] = down; break;
+	switch (event->key) {
+	case SAMPLE_KEY_W: camera->keys[KEY_W] = down; break;
+	case SAMPLE_KEY_A: camera->keys[KEY_A] = down; break;
+	case SAMPLE_KEY_S: camera->keys[KEY_S] = down; break;
+	case SAMPLE_KEY_D: camera->keys[KEY_D] = down; break;
+	case SAMPLE_KEY_LEFT: camera->keys[KEY_LEFT] = down; break;
+	case SAMPLE_KEY_RIGHT: camera->keys[KEY_RIGHT] = down; break;
+	case SAMPLE_KEY_UP: camera->keys[KEY_UP] = down; break;
+	case SAMPLE_KEY_DOWN: camera->keys[KEY_DOWN] = down; break;
 	default: break;
 	}
 }
 
-void sample_camera_on_mouse(sample_camera *camera, const SDL_Event *event) {
-	if (event->type == SDL_EVENT_MOUSE_BUTTON_DOWN && event->button.button == SDL_BUTTON_LEFT)
+void sample_camera_look(sample_camera *camera, float yaw, float pitch) {
+	camera->yaw += yaw;
+	camera->pitch += pitch;
+	if (camera->pitch > CAMERA_PI / 4.0f)
+		camera->pitch = CAMERA_PI / 4.0f;
+	if (camera->pitch < -CAMERA_PI / 4.0f)
+		camera->pitch = -CAMERA_PI / 4.0f;
+	update_look(camera);
+}
+
+void sample_camera_on_mouse(sample_camera *camera, const sample_pointer_event *event) {
+	if (event->type == SAMPLE_POINTER_DOWN && event->button == SAMPLE_BUTTON_LEFT)
 		camera->dragging = true;
-	else if (event->type == SDL_EVENT_MOUSE_BUTTON_UP && event->button.button == SDL_BUTTON_LEFT)
+	else if (event->type == SAMPLE_POINTER_UP && event->button == SAMPLE_BUTTON_LEFT)
 		camera->dragging = false;
-	else if (event->type == SDL_EVENT_MOUSE_MOTION && camera->dragging) {
-		camera->yaw -= event->motion.xrel * camera->mouse_speed;
-		camera->pitch -= event->motion.yrel * camera->mouse_speed;
-		if (camera->pitch > CAMERA_PI / 4.0f)
-			camera->pitch = CAMERA_PI / 4.0f;
-		if (camera->pitch < -CAMERA_PI / 4.0f)
-			camera->pitch = -CAMERA_PI / 4.0f;
-		update_look(camera);
-	}
+	else if (event->type == SAMPLE_POINTER_MOVE && camera->dragging)
+		sample_camera_look(camera, -event->dx * camera->mouse_speed, -event->dy * camera->mouse_speed);
+	else if (event->type == SAMPLE_POINTER_LOOK)
+		sample_camera_look(camera, event->dx, event->dy);
 }
 
 void sample_camera_view(const sample_camera *camera, float out[16]) {

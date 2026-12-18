@@ -86,4 +86,9 @@ function(crgpusamples_add_shader target)
 
     target_sources(${target} PRIVATE ${outputs})
     target_include_directories(${target} PRIVATE ${out_dir} ${shader_include_dir})
+    # The sample's entry, built apart for the single binary
+    # (crgpusamples_add_sample), reads the same generated headers.
+    if(TARGET ${target}_entry)
+        target_include_directories(${target}_entry PRIVATE ${out_dir} ${shader_include_dir})
+    endif()
 endfunction()

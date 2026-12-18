@@ -1439,19 +1439,19 @@ static void rt_update(sample_app *app, void *user, double time, double delta) {
 		s->geometry_time += dt;
 }
 
-static void rt_key(sample_app *app, void *user, const SDL_KeyboardEvent *event) {
+static void rt_key(sample_app *app, void *user, const sample_key_event *event) {
 	(void) app;
 	RtSample *s = (RtSample *) user;
 	if (!event->down || event->repeat)
 		return;
-	switch (event->scancode) {
-	case SDL_SCANCODE_C:
+	switch (event->key) {
+	case SAMPLE_KEY_C:
 		s->animate_camera = s->mode == RT_MODE_PROCEDURAL ? !s->animate_camera : s->animate_camera;
 		break;
-	case SDL_SCANCODE_G:
+	case SAMPLE_KEY_G:
 		s->animate_geometry = !s->animate_geometry;
 		break;
-	case SDL_SCANCODE_L:
+	case SAMPLE_KEY_L:
 		s->animate_light = s->mode == RT_MODE_PROCEDURAL ? !s->animate_light : s->animate_light;
 		break;
 	default:
@@ -1533,9 +1533,14 @@ static void rt_destroy_callback(sample_app *app, void *user) {
 	rt_destroy((RtSample *) user);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(Raytracing) {
 	// Resizable, as Microsoft's windows are: the output and the projection
 	// follow the back buffers.
+	static const sample_key_binding keys[] = {
+	    {SAMPLE_KEY_C, SAMPLE_MOD_NONE, "Camera moving or still"},
+	    {SAMPLE_KEY_G, SAMPLE_MOD_NONE, "Geometry moving or still"},
+	    {SAMPLE_KEY_L, SAMPLE_MOD_NONE, "Light moving or still"},
+	};
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU Raytracing",
 	    .width              = 1280,
@@ -1548,6 +1553,8 @@ int main(int argc, char **argv) {
 	    .max_descriptors = MAX_DESCRIPTORS,
 	    .max_samplers    = 0,
 	    .usage           = "  --mode hello|lighting|procedural  which of the originals (default hello)\n",
+	    .keys            = keys,
+	    .key_count       = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
 	};
 	static const sample_callbacks callbacks = {
 	    .parse_argument = rt_parse_argument,
@@ -1561,5 +1568,5 @@ int main(int argc, char **argv) {
 	static RtSample state;
 	memset(&state, 0, sizeof(state));
 	state.mode = RT_MODE_HELLO;
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

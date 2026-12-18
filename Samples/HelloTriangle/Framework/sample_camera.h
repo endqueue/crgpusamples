@@ -1,6 +1,10 @@
 //
 // A simple camera, as Microsoft's SimpleCamera: WASD moves it, the arrow
-// keys turn it, and so does the mouse dragged with its left button held.
+// keys turn it, and so does the mouse dragged with its left button held. In
+// the framework's input types (sample_framework.h): a host without keys
+// sends the same keys for its moves (SAMPLES_TODO.md M7, rule 2), and a
+// host's attitude arrives as a look delta (SAMPLE_POINTER_LOOK, rule 3's
+// extension, not in Microsoft's).
 // Right-handed, looking down -Z when its yaw is pi, matrices column major
 // (element [column * 4 + row]) as the samples' shaders read them with
 // mul(matrix, vector). Projections map depth to [0, 1], and Carrottus GPU's
@@ -13,8 +17,9 @@
 #ifndef SAMPLE_CAMERA_H
 #define SAMPLE_CAMERA_H
 
-#include <SDL3/SDL.h>
 #include <stdbool.h>
+
+#include "sample_framework.h"
 
 typedef struct sample_camera {
 	float initial_position[3];
@@ -36,10 +41,15 @@ void sample_camera_init(sample_camera *camera, float x, float y, float z);
 void sample_camera_reset(sample_camera *camera);
 // Moves and turns it by the keys held, over `elapsed_seconds`.
 void sample_camera_update(sample_camera *camera, float elapsed_seconds);
-// A key went down or up.
-void sample_camera_on_key(sample_camera *camera, const SDL_KeyboardEvent *event);
-// The mouse moved or a button changed.
-void sample_camera_on_mouse(sample_camera *camera, const SDL_Event *event);
+// A key went down or up: WASD and the arrows, by their meaning on the
+// layout (as SimpleCamera's virtual keys).
+void sample_camera_on_key(sample_camera *camera, const sample_key_event *event);
+// A pointer moved or a button changed: a drag with the left button turns
+// it, by mouse_speed radians a point; a LOOK event turns it by its radians.
+void sample_camera_on_mouse(sample_camera *camera, const sample_pointer_event *event);
+// Turns it by `yaw` and `pitch` radians, the pitch held within a quarter
+// turn up or down: what the drag and the look delta do.
+void sample_camera_look(sample_camera *camera, float yaw, float pitch);
 void sample_camera_view(const sample_camera *camera, float out[16]);
 
 // Matrices, column major.

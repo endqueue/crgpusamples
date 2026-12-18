@@ -716,30 +716,29 @@ static void instancing_update(sample_app *app, void *user, double time, double d
 	sample_camera_update(&s->camera, (float) delta);
 }
 
-static void instancing_key(sample_app *app, void *user, const SDL_KeyboardEvent *event) {
+static void instancing_key(sample_app *app, void *user, const sample_key_event *event) {
 	(void) app;
 	MeshletInstancing *s = (MeshletInstancing *) user;
 	if (event->down && !event->repeat) {
 		switch (event->key) {
-		case SDLK_EQUALS: // the + key, unshifted, as the original's VK_OEM_PLUS
-		case SDLK_PLUS:
-		case SDLK_KP_PLUS:
+		case SAMPLE_KEY_OEM_PLUS: // the =/+ key, shifted or not, as the original's VK_OEM_PLUS
+		case SAMPLE_KEY_ADD:
 			if (s->instance_level_wanted < MAX_INSTANCE_LEVEL)
 				++s->instance_level_wanted;
 			break;
-		case SDLK_MINUS:
-		case SDLK_KP_MINUS:
+		case SAMPLE_KEY_OEM_MINUS:
+		case SAMPLE_KEY_SUBTRACT:
 			if (s->instance_level_wanted > 0)
 				--s->instance_level_wanted;
 			break;
-		case SDLK_SPACE: s->draw_meshlets = !s->draw_meshlets; break;
+		case SAMPLE_KEY_SPACE: s->draw_meshlets = !s->draw_meshlets; break;
 		default: break;
 		}
 	}
 	sample_camera_on_key(&s->camera, event);
 }
 
-static void instancing_mouse(sample_app *app, void *user, const SDL_Event *event) {
+static void instancing_mouse(sample_app *app, void *user, const sample_pointer_event *event) {
 	(void) app;
 	sample_camera_on_mouse(&((MeshletInstancing *) user)->camera, event);
 }
@@ -819,8 +818,14 @@ static void instancing_destroy(sample_app *app, void *user) {
 	free(s->mesh.subsets);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(MeshletInstancing) {
 	// Resizable, as Microsoft's window is: the projection follows the aspect.
+	static const sample_key_binding keys[] = {
+	    {SAMPLE_KEY_OEM_PLUS, SAMPLE_MOD_NONE, "More instances"},
+	    {SAMPLE_KEY_OEM_MINUS, SAMPLE_MOD_NONE, "Fewer instances"},
+	    {SAMPLE_KEY_SPACE, SAMPLE_MOD_NONE, "Meshlet colours on or off"},
+	    SAMPLE_CAMERA_KEY_BINDINGS,
+	};
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU MeshletInstancing",
 	    .width              = 1280,
@@ -833,6 +838,8 @@ int main(int argc, char **argv) {
 	    .max_descriptors = 1024,
 	    .max_samplers    = 64,
 	    .usage           = "  --level N  the instance level to start at, 0 to 16: (2N + 1)^3 instances (default 0, as the original)\n",
+	    .keys            = keys,
+	    .key_count       = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
 	};
 	static const sample_callbacks callbacks = {
 	    .parse_argument = instancing_parse_argument,
@@ -847,5 +854,5 @@ int main(int argc, char **argv) {
 	static MeshletInstancing state;
 	memset(&state, 0, sizeof(state));
 	state.draw_meshlets = true;
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

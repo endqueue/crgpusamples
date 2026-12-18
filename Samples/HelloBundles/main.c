@@ -228,7 +228,7 @@ static void hello_destroy(sample_app *app, void *user) {
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(HelloBundles) {
 	// Resizable, as Microsoft's window is: the back buffers follow it, the
 	// triangle keeps its place in clip space, and the bundle is recorded
 	// again for the new viewport.
@@ -249,7 +249,7 @@ int main(int argc, char **argv) {
 	    .render  = hello_render,
 	    .destroy = hello_destroy,
 	};
-	HelloBundles state;
+	static HelloBundles state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

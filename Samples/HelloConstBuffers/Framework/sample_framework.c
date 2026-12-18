@@ -1,50 +1,39 @@
 //
-// The samples' framework: see sample_framework.h. One source in
+// The samples' framework, its core: see sample_framework.h. No SDL and no
+// platform here: the desktop's host is sample_sdl.c. One source in
 // crgpusamples/Framework/, copied into each sample; never edit a copy.
 //
 
 #include "sample_framework.h"
 
-#include <crgpu_sdl3.h>
 #include <errno.h>
+#include <math.h>
+#include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 
 #include "sample_capture.h"
+#include "sample_file.h"
 #include "sample_png.h"
 
 // --frames' largest value: about 190 days at 60 frames a second.
 #define SAMPLE_MAX_FRAMES 1000000000ul
 // --window's largest side.
 #define SAMPLE_MAX_WINDOW_SIDE 16384ul
-// The keyboard a scripted key names (sample_push_scripted_key): SDL numbers
-// real keyboards from 1 upwards, one each, so no keyboard has this id.
-#define SAMPLE_SCRIPTED_KEYBOARD ((SDL_KeyboardID) 0x5C819EDu)
+// Scripted keys the framework queues itself for a host that doesn't
+// (sample_host_desc::push_scripted_key NULL): a frame's worth and more.
+#define SAMPLE_MAX_QUEUED_KEYS 16
+// Acquires with no back buffer in a row before a frame fails.
+#define SAMPLE_MAX_FAILED_ACQUIRES 100
 
 struct sample_app {
 	const sample_desc *desc;
 	const sample_callbacks *callbacks;
 	void *user;
+	sample_host_desc host;
+	sample_options options;
 
-	// The arguments.
-	uint32_t device_index; // UINT32_MAX: the first adapter with every feature
-	uint64_t frame_limit;  // 0: until the window is closed
-	const char *capture_path;
-	const char *capture_selftest_path;
-	bool resize_test;
-	uint32_t frames_in_flight;
-	uint32_t window_width;
-	uint32_t window_height;
-	CRGPU_PRESENT_SCALING present_scaling;
-	bool scaling_given;
-
-	// Back buffers that stay desc->width by desc->height whatever the window
-	// (a sample whose original is fixed size, or --scaling given), shown by
-	// the compositor through present_scaling.
-	bool fixed_back_buffers;
-
-	SDL_Window *window;
 	crgpu_instance instance;
 	crgpu_adapter adapter;
 	CRGPU_ADAPTER_PROPERTIES adapter_properties;
@@ -52,13 +41,21 @@ struct sample_app {
 	CRGPU_FEATURES device_features;
 	crgpu_device device;
 	crgpu_command_queue direct_queue;
+	// With a surface: the swap chain. Without: the image every frame is
+	// drawn into, and its view (head-less).
 	crgpu_surface surface;
 	crgpu_swap_chain swap_chain;
+	crgpu_image headless_image;
+	crgpu_image_view headless_view;
+	bool headless;
 	uint32_t width;
 	uint32_t height;
 	// The size a swap chain was last asked for: what a capture must be.
 	uint32_t requested_width;
 	uint32_t requested_height;
+	// The host's drawable size, from creation and sample_host_resize.
+	uint32_t host_width;
+	uint32_t host_height;
 
 	// sample_one_time_begin's allocator and list, between it and
 	// sample_one_time_submit.
@@ -74,16 +71,25 @@ struct sample_app {
 	uint64_t fence_value; // the last value a submission was asked to signal
 	uint64_t frame_number;
 
-	// The window's state, from its events.
-	bool minimized;
-	bool hidden;
-	bool occluded;
 	bool size_changed;
+	// Acquires that gave no back buffer in a row: a surface resized under
+	// the swap chain gives a few, until the host's resize arrives; past
+	// SAMPLE_MAX_FAILED_ACQUIRES the device is taken as lost.
+	uint32_t failed_acquires;
 	bool quit;
-	bool fullscreen;
-	uint64_t hidden_since_ns; // 0: visible
+	bool initialized; // init returned true: destroy is called
+
+	// Scripted keys queued by the framework (no host queue).
+	sample_key_event queued_keys[SAMPLE_MAX_QUEUED_KEYS];
+	uint32_t queued_key_count;
+
+	// The attitude's last yaw and pitch (radians), once one has come.
+	bool attitude_known;
+	float attitude_yaw;
+	float attitude_pitch;
 
 	// The step timer.
+	bool timer_started;
 	uint64_t start_ns;
 	uint64_t last_ns;
 	uint64_t fps_window_start_ns;
@@ -91,6 +97,36 @@ struct sample_app {
 	uint32_t fps;
 	char title_detail[128];
 };
+
+// sample_host_create's reason, where it goes besides standard error.
+typedef struct report_target {
+	char *reason;
+	size_t reason_size;
+} report_target;
+
+// Prints a line to standard error and, for the first line, writes it (cut
+// to fit, without its newline) to the reason, where one was given.
+static void report(report_target *target, const char *format, ...) {
+	char line[SAMPLE_REASON_SIZE];
+	va_list args;
+	va_start(args, format);
+	vsnprintf(line, sizeof(line), format, args);
+	va_end(args);
+	fprintf(stderr, "%s\n", line);
+	if (target && target->reason && target->reason_size > 0 && target->reason[0] == '\0')
+		snprintf(target->reason, target->reason_size, "%s", line);
+}
+
+// ---------------------------------------------------------------------------
+// The entry
+// ---------------------------------------------------------------------------
+
+int sample_entry_set(sample_entry *out, const sample_desc *desc, const sample_callbacks *callbacks, void *user) {
+	out->desc      = desc;
+	out->callbacks = callbacks;
+	out->user      = user;
+	return SAMPLE_EXIT_SUCCESS;
+}
 
 // ---------------------------------------------------------------------------
 // Arguments
@@ -114,19 +150,47 @@ static void print_usage(const sample_desc *desc, const char *program) {
 	        "                          and exit\n"
 	        "%s",
 	        program, SAMPLE_MAX_FRAMES, SAMPLE_MAX_FRAMES_IN_FLIGHT, SAMPLE_MAX_WINDOW_SIDE, desc->usage ? desc->usage : "");
+	if (desc->key_count > 0) {
+		fprintf(stderr, "keys:\n");
+		for (uint32_t i = 0; i < desc->key_count; ++i) {
+			const sample_key_binding *binding = &desc->keys[i];
+			char name[16];
+			const SAMPLE_KEY key = binding->key;
+			if ((key >= SAMPLE_KEY_A && key <= SAMPLE_KEY_Z) || (key >= SAMPLE_KEY_0 && key <= SAMPLE_KEY_0 + 9))
+				snprintf(name, sizeof(name), "%c", (char) key);
+			else if (key == SAMPLE_KEY_SPACE)
+				snprintf(name, sizeof(name), "Space");
+			else if (key == SAMPLE_KEY_LEFT)
+				snprintf(name, sizeof(name), "Left");
+			else if (key == SAMPLE_KEY_RIGHT)
+				snprintf(name, sizeof(name), "Right");
+			else if (key == SAMPLE_KEY_UP)
+				snprintf(name, sizeof(name), "Up");
+			else if (key == SAMPLE_KEY_DOWN)
+				snprintf(name, sizeof(name), "Down");
+			else if (key == SAMPLE_KEY_OEM_PLUS || key == SAMPLE_KEY_ADD)
+				snprintf(name, sizeof(name), "+");
+			else if (key == SAMPLE_KEY_OEM_MINUS || key == SAMPLE_KEY_SUBTRACT)
+				snprintf(name, sizeof(name), "-");
+			else
+				snprintf(name, sizeof(name), "0x%02X", (unsigned) key);
+			fprintf(stderr, "  %s%-18s %s\n", (binding->mod & SAMPLE_MOD_ALT) ? "Alt+" : "", name, binding->label ? binding->label : "");
+		}
+	}
 }
 
 // A whole decimal number in [min, max], or false with a message.
-static bool parse_number(const char *option, const char *text, unsigned long min, unsigned long max, unsigned long *out) {
+static bool parse_number(report_target *target, const char *option, const char *text, unsigned long min, unsigned long max,
+                         unsigned long *out) {
 	if (!text || text[0] < '0' || text[0] > '9') {
-		fprintf(stderr, "%s %s: a whole number from %lu to %lu\n", option, text ? text : "(missing)", min, max);
+		report(target, "%s %s: a whole number from %lu to %lu", option, text ? text : "(missing)", min, max);
 		return false;
 	}
-	errno            = 0;
-	char *end        = NULL;
+	errno               = 0;
+	char *end           = NULL;
 	unsigned long value = strtoul(text, &end, 10);
 	if (errno != 0 || !end || *end != '\0' || value < min || value > max) {
-		fprintf(stderr, "%s %s: a whole number from %lu to %lu\n", option, text, min, max);
+		report(target, "%s %s: a whole number from %lu to %lu", option, text, min, max);
 		return false;
 	}
 	*out = value;
@@ -134,10 +198,10 @@ static bool parse_number(const char *option, const char *text, unsigned long min
 }
 
 // "WxH", each side in [1, SAMPLE_MAX_WINDOW_SIDE].
-static bool parse_size(const char *option, const char *text, uint32_t *out_width, uint32_t *out_height) {
+static bool parse_size(report_target *target, const char *option, const char *text, uint32_t *out_width, uint32_t *out_height) {
 	const char *x = text ? strchr(text, 'x') : NULL;
 	if (!x || x == text || (size_t) (x - text) >= 16) {
-		fprintf(stderr, "%s %s: WxH, each side 1 to %lu\n", option, text ? text : "(missing)", SAMPLE_MAX_WINDOW_SIDE);
+		report(target, "%s %s: WxH, each side 1 to %lu", option, text ? text : "(missing)", SAMPLE_MAX_WINDOW_SIDE);
 		return false;
 	}
 	char width_text[16];
@@ -145,7 +209,8 @@ static bool parse_size(const char *option, const char *text, uint32_t *out_width
 	width_text[x - text] = '\0';
 	unsigned long width  = 0;
 	unsigned long height = 0;
-	if (!parse_number(option, width_text, 1, SAMPLE_MAX_WINDOW_SIDE, &width) || !parse_number(option, x + 1, 1, SAMPLE_MAX_WINDOW_SIDE, &height))
+	if (!parse_number(target, option, width_text, 1, SAMPLE_MAX_WINDOW_SIDE, &width) ||
+	    !parse_number(target, option, x + 1, 1, SAMPLE_MAX_WINDOW_SIDE, &height))
 		return false;
 	*out_width  = (uint32_t) width;
 	*out_height = (uint32_t) height;
@@ -153,78 +218,82 @@ static bool parse_size(const char *option, const char *text, uint32_t *out_width
 }
 
 // SAMPLE_EXIT_SUCCESS, or SAMPLE_EXIT_USAGE with the reason printed.
-static int parse_arguments(sample_app *app, int argc, char **argv) {
+static int parse_arguments(sample_app *app, report_target *target, int argc, char **argv) {
+	sample_options *options = &app->options;
+	const char *program     = argc > 0 && argv[0] ? argv[0] : "sample";
 	for (int i = 1; i < argc; ++i) {
-		const char *arg   = argv[i];
-		const char *value = i + 1 < argc ? argv[i + 1] : NULL;
+		const char *arg      = argv[i];
+		const char *value    = i + 1 < argc ? argv[i + 1] : NULL;
 		unsigned long number = 0;
 		if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
-			print_usage(app->desc, argv[0]);
+			print_usage(app->desc, program);
+			report(target, "the usage was asked for");
 			return SAMPLE_EXIT_USAGE;
 		} else if (strcmp(arg, "--device") == 0) {
-			if (!parse_number(arg, value, 0, 63, &number))
+			if (!parse_number(target, arg, value, 0, 63, &number))
 				return SAMPLE_EXIT_USAGE;
-			app->device_index = (uint32_t) number;
+			options->device_index = (uint32_t) number;
 			++i;
 		} else if (strcmp(arg, "--frames") == 0) {
-			if (!parse_number(arg, value, 1, SAMPLE_MAX_FRAMES, &number))
+			if (!parse_number(target, arg, value, 1, SAMPLE_MAX_FRAMES, &number))
 				return SAMPLE_EXIT_USAGE;
-			app->frame_limit = number;
+			options->frame_limit = number;
 			++i;
 		} else if (strcmp(arg, "--frames-in-flight") == 0) {
-			if (!parse_number(arg, value, 1, SAMPLE_MAX_FRAMES_IN_FLIGHT, &number))
+			if (!parse_number(target, arg, value, 1, SAMPLE_MAX_FRAMES_IN_FLIGHT, &number))
 				return SAMPLE_EXIT_USAGE;
-			app->frames_in_flight = (uint32_t) number;
+			options->frames_in_flight = (uint32_t) number;
 			++i;
 		} else if (strcmp(arg, "--capture") == 0 || strcmp(arg, "--capture-selftest") == 0) {
 			if (!value || value[0] == '\0') {
-				fprintf(stderr, "%s: a path\n", arg);
+				report(target, "%s: a path", arg);
 				return SAMPLE_EXIT_USAGE;
 			}
 			if (strcmp(arg, "--capture") == 0)
-				app->capture_path = value;
+				options->capture_path = value;
 			else
-				app->capture_selftest_path = value;
+				options->capture_selftest_path = value;
 			++i;
 		} else if (strcmp(arg, "--window") == 0) {
-			if (!parse_size(arg, value, &app->window_width, &app->window_height))
+			if (!parse_size(target, arg, value, &options->window_width, &options->window_height))
 				return SAMPLE_EXIT_USAGE;
 			++i;
 		} else if (strcmp(arg, "--scaling") == 0) {
 			if (value && strcmp(value, "one-to-one") == 0)
-				app->present_scaling = CRGPU_PRESENT_SCALING_ONE_TO_ONE;
+				options->present_scaling = CRGPU_PRESENT_SCALING_ONE_TO_ONE;
 			else if (value && strcmp(value, "stretch") == 0)
-				app->present_scaling = CRGPU_PRESENT_SCALING_STRETCH;
+				options->present_scaling = CRGPU_PRESENT_SCALING_STRETCH;
 			else if (value && strcmp(value, "aspect-fit") == 0)
-				app->present_scaling = CRGPU_PRESENT_SCALING_ASPECT_FIT;
+				options->present_scaling = CRGPU_PRESENT_SCALING_ASPECT_FIT;
 			else {
-				fprintf(stderr, "--scaling %s: one-to-one, stretch or aspect-fit\n", value ? value : "(missing)");
+				report(target, "--scaling %s: one-to-one, stretch or aspect-fit", value ? value : "(missing)");
 				return SAMPLE_EXIT_USAGE;
 			}
-			app->scaling_given = true;
+			options->scaling_given = true;
 			++i;
 		} else if (strcmp(arg, "--resize-test") == 0) {
-			app->resize_test = true;
+			options->resize_test = true;
 		} else if (app->callbacks->parse_argument && app->callbacks->parse_argument(app->user, argc, argv, &i)) {
 			continue;
 		} else {
-			fprintf(stderr, "%s: not an argument this sample takes\n", arg);
-			print_usage(app->desc, argv[0]);
+			report(target, "%s: not an argument this sample takes", arg);
+			print_usage(app->desc, program);
 			return SAMPLE_EXIT_USAGE;
 		}
 	}
-	if (app->capture_path && app->frame_limit == 0 && !app->resize_test) {
-		fprintf(stderr, "--capture needs --frames N: the last frame is the one captured\n");
+	if (options->capture_path && options->frame_limit == 0 && !options->resize_test) {
+		report(target, "--capture needs --frames N: the last frame is the one captured");
 		return SAMPLE_EXIT_USAGE;
 	}
-	if (app->resize_test && (!app->desc->resizable || app->scaling_given)) {
-		fprintf(stderr, "--resize-test: this run's back buffers don't follow the window (a fixed-size sample, or --scaling)\n");
+	if (options->resize_test && (!app->desc->resizable || options->scaling_given)) {
+		report(target, "--resize-test: this run's back buffers don't follow the window (a fixed-size sample, or --scaling)");
 		return SAMPLE_EXIT_USAGE;
 	}
-	if (app->resize_test && app->frame_limit != 0) {
-		fprintf(stderr, "--resize-test renders its own frames: no --frames\n");
+	if (options->resize_test && options->frame_limit != 0) {
+		report(target, "--resize-test renders its own frames: no --frames");
 		return SAMPLE_EXIT_USAGE;
 	}
+	options->fixed_back_buffers = !app->desc->resizable || options->scaling_given;
 	return SAMPLE_EXIT_SUCCESS;
 }
 
@@ -240,12 +309,15 @@ crgpu_fence sample_frame_fence(const sample_app *app) { return app->fence; }
 const CRGPU_ADAPTER_PROPERTIES *sample_adapter_properties(const sample_app *app) { return &app->adapter_properties; }
 CRGPU_SHADER_FORMAT sample_shader_format(const sample_app *app) { return app->shader_format; }
 CRGPU_FEATURES sample_device_features(const sample_app *app) { return app->device_features; }
-SDL_Window *sample_window(const sample_app *app) { return app->window; }
 CRGPU_FORMAT sample_back_buffer_format(const sample_app *app) { return app->desc->back_buffer_format; }
 uint32_t sample_width(const sample_app *app) { return app->width; }
 uint32_t sample_height(const sample_app *app) { return app->height; }
-uint32_t sample_frames_in_flight(const sample_app *app) { return app->frames_in_flight; }
-bool sample_is_deterministic(const sample_app *app) { return app->frame_limit != 0 || app->capture_path || app->resize_test; }
+uint32_t sample_frames_in_flight(const sample_app *app) { return app->options.frames_in_flight; }
+bool sample_is_deterministic(const sample_app *app) {
+	return app->options.frame_limit != 0 || app->options.capture_path || app->options.resize_test;
+}
+const sample_options *sample_host_options(const sample_app *app) { return &app->options; }
+const sample_desc *sample_host_sample_desc(const sample_app *app) { return app->desc; }
 
 void sample_set_title_detail(sample_app *app, const char *detail) {
 	if (!detail)
@@ -255,36 +327,49 @@ void sample_set_title_detail(sample_app *app, const char *detail) {
 }
 
 void sample_toggle_fullscreen(sample_app *app) {
-	// Borderless fullscreen: SDL's desktop mode (a NULL display mode), which
-	// keeps the desktop's resolution. Exclusive fullscreen is DXGI's alone.
-	app->fullscreen = !app->fullscreen;
-	if (!SDL_SetWindowFullscreen(app->window, app->fullscreen)) {
-		fprintf(stderr, "SDL_SetWindowFullscreen failed: %s\n", SDL_GetError());
+	if (!(app->host.has & SAMPLE_HOST_NEEDS_FULLSCREEN) || !app->host.toggle_fullscreen)
 		return;
-	}
-	// A deterministic run's next frames are drawn at the size the toggle
+	// Borderless fullscreen; exclusive fullscreen is DXGI's alone. A
+	// deterministic run's next frames are drawn at the size the toggle
 	// gives, not at whichever size the compositor reached by then.
-	if (sample_is_deterministic(app) && !SDL_SyncWindow(app->window))
-		fprintf(stderr, "SDL_SyncWindow timed out after the fullscreen toggle\n");
+	app->host.toggle_fullscreen(app->host.user, sample_is_deterministic(app));
 }
 
-bool sample_push_scripted_key(sample_app *app, SDL_Keycode key, SDL_Keymod mod) {
-	for (int down = 1; down >= 0; --down) {
-		SDL_Event event;
-		memset(&event, 0, sizeof(event));
-		event.type          = down ? SDL_EVENT_KEY_DOWN : SDL_EVENT_KEY_UP;
-		event.key.timestamp = SDL_GetTicksNS();
-		event.key.windowID  = SDL_GetWindowID(app->window);
-		event.key.which     = SAMPLE_SCRIPTED_KEYBOARD;
-		event.key.scancode  = SDL_GetScancodeFromKey(key, NULL);
-		event.key.key       = key;
-		event.key.mod       = mod;
-		event.key.down      = down != 0;
-		event.key.repeat    = false;
-		if (!SDL_PushEvent(&event)) {
-			fprintf(stderr, "SDL_PushEvent (a scripted key) failed: %s\n", SDL_GetError());
+bool sample_is_fullscreen(sample_app *app) {
+	if (!(app->host.has & SAMPLE_HOST_NEEDS_FULLSCREEN) || !app->host.is_fullscreen)
+		return false;
+	return app->host.is_fullscreen(app->host.user);
+}
+
+bool sample_display_size(sample_app *app, uint32_t *out_width, uint32_t *out_height) {
+	*out_width  = 0;
+	*out_height = 0;
+	if (!(app->host.has & SAMPLE_HOST_NEEDS_FULLSCREEN) || !app->host.display_size) {
+		fprintf(stderr, "sample_display_size: the host has no display to ask\n");
+		return false;
+	}
+	return app->host.display_size(app->host.user, out_width, out_height);
+}
+
+bool sample_push_scripted_key(sample_app *app, SAMPLE_KEY key, SAMPLE_MOD mod) {
+	if (app->host.push_scripted_key) {
+		if (!app->host.push_scripted_key(app->host.user, key, mod)) {
+			fprintf(stderr, "sample_push_scripted_key: the host refused the key\n");
 			return false;
 		}
+		return true;
+	}
+	if (app->queued_key_count + 2 > SAMPLE_MAX_QUEUED_KEYS) {
+		fprintf(stderr, "sample_push_scripted_key: more than %d keys queued in a frame\n", SAMPLE_MAX_QUEUED_KEYS / 2);
+		return false;
+	}
+	for (int down = 1; down >= 0; --down) {
+		sample_key_event *event = &app->queued_keys[app->queued_key_count++];
+		memset(event, 0, sizeof(*event));
+		event->key      = key;
+		event->mod      = mod;
+		event->down     = down != 0;
+		event->scripted = true;
 	}
 	return true;
 }
@@ -301,7 +386,7 @@ crgpu_shader_module sample_create_shader_module(sample_app *app, const sample_sh
 bool sample_wait_idle(sample_app *app) {
 	if (!app->fence || app->fence_value == 0)
 		return true;
-	crgpu_fence fences[1]  = {app->fence};
+	crgpu_fence fences[1]    = {app->fence};
 	const uint64_t values[1] = {app->fence_value};
 	CR_RESULT result         = crgpu_fence_wait(app->device, fences, values, 1, true, UINT64_MAX);
 	if (CR_FAILED(result)) {
@@ -314,7 +399,7 @@ bool sample_wait_idle(sample_app *app) {
 static bool wait_slot(sample_app *app, uint32_t slot) {
 	if (app->slot_values[slot] == 0)
 		return true;
-	crgpu_fence fences[1]  = {app->fence};
+	crgpu_fence fences[1]    = {app->fence};
 	const uint64_t values[1] = {app->slot_values[slot]};
 	CR_RESULT result         = crgpu_fence_wait(app->device, fences, values, 1, true, UINT64_MAX);
 	if (CR_FAILED(result)) {
@@ -328,8 +413,8 @@ bool sample_per_frame_buffer_create(sample_app *app, CRGPU_BUFFER_USAGE usage, u
                                     sample_per_frame_buffer *out_buffer) {
 	memset(out_buffer, 0, sizeof(*out_buffer));
 	out_buffer->size  = size;
-	out_buffer->count = app->frames_in_flight;
-	for (uint32_t i = 0; i < app->frames_in_flight; ++i) {
+	out_buffer->count = app->options.frames_in_flight;
+	for (uint32_t i = 0; i < app->options.frames_in_flight; ++i) {
 		const crgpu_buffer_desc desc = {
 		    .base        = {CR_STRUCT_TYPE_GPU_BUFFER_DESC, NULL},
 		    .usage       = usage,
@@ -338,7 +423,7 @@ bool sample_per_frame_buffer_create(sample_app *app, CRGPU_BUFFER_USAGE usage, u
 		    .debug_name  = debug_name,
 		};
 		CR_RESULT result = crgpu_buffer_create(app->device, &desc, &out_buffer->buffers[i]);
-		if ((result == CR_SUCCESS))
+		if (result == CR_SUCCESS)
 			result = crgpu_buffer_map(out_buffer->buffers[i], 0, 0, &out_buffer->mapped[i]);
 		if (CR_FAILED(result)) {
 			fprintf(stderr, "%s: a per-frame buffer of %llu bytes: %s\n", debug_name ? debug_name : "buffer", (unsigned long long) size,
@@ -396,7 +481,7 @@ bool sample_one_time_begin(sample_app *app, crgpu_command_list *out_cmd) {
 	    .type = CRGPU_COMMAND_LIST_TYPE_DIRECT,
 	};
 	CR_RESULT result = crgpu_command_allocator_create(app->device, &allocator_desc, &app->one_time_allocator);
-	if ((result == CR_SUCCESS))
+	if (result == CR_SUCCESS)
 		result = crgpu_command_list_create(app->one_time_allocator, &app->one_time_list);
 	if (CR_FAILED(result)) {
 		fprintf(stderr, "the one-time command list: %s\n", cr_result_str(result));
@@ -415,48 +500,103 @@ bool sample_one_time_submit(sample_app *app, crgpu_command_list cmd) {
 	}
 	crgpu_command_list_end(cmd);
 	const CR_RESULT result = crgpu_command_queue_submit_lists(app->direct_queue, &cmd, 1);
-	if ((result == CR_SUCCESS))
+	if (result == CR_SUCCESS)
 		crgpu_command_queue_wait_idle(app->direct_queue);
 	else
 		fprintf(stderr, "the one-time command list's submission: %s\n", cr_result_str(result));
 	destroy_one_time(app);
-	return (result == CR_SUCCESS);
+	return result == CR_SUCCESS;
 }
 
 // ---------------------------------------------------------------------------
 // The swap chain
 // ---------------------------------------------------------------------------
 
-static bool create_swap_chain(sample_app *app) {
-	uint32_t width  = app->desc->width;
-	uint32_t height = app->desc->height;
-	if (!app->fixed_back_buffers) {
-		int pixel_width  = 0;
-		int pixel_height = 0;
-		if (!SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height)) {
-			fprintf(stderr, "SDL_GetWindowSizeInPixels failed: %s\n", SDL_GetError());
-			return false;
-		}
-		width  = (uint32_t) pixel_width;
-		height = (uint32_t) pixel_height;
+// The back buffers' size to ask for: the desc's for fixed back buffers, else
+// the host's drawable (head-less: --window's, else the desc's).
+static void back_buffer_size(const sample_app *app, uint32_t *out_width, uint32_t *out_height) {
+	if (app->options.fixed_back_buffers) {
+		*out_width  = app->desc->width;
+		*out_height = app->desc->height;
+	} else if (app->headless) {
+		*out_width  = app->options.window_width;
+		*out_height = app->options.window_height;
+	} else {
+		*out_width  = app->host_width;
+		*out_height = app->host_height;
 	}
+}
+
+static void destroy_swap_chain(sample_app *app) {
+	crgpu_swap_chain_destroy(app->swap_chain);
+	crgpu_image_view_destroy(app->headless_view);
+	crgpu_image_destroy(app->headless_image);
+	app->swap_chain     = NULL;
+	app->headless_view  = NULL;
+	app->headless_image = NULL;
+}
+
+// The one place the back buffers are made (card S95's frames in flight and
+// present modes change here): the swap chain on the host's surface, or,
+// head-less, one image of the same format and usage.
+static bool create_swap_chain(sample_app *app) {
+	uint32_t width  = 0;
+	uint32_t height = 0;
+	back_buffer_size(app, &width, &height);
 	app->requested_width  = width;
 	app->requested_height = height;
+
+	CRGPU_IMAGE_USAGE usage = app->desc->back_buffer_usage;
+	if (app->options.capture_path)
+		usage |= CRGPU_IMAGE_USAGE_TRANSFER_SRC;
+
+	if (app->headless) {
+		const crgpu_image_desc image_desc = {
+		    .base         = {CR_STRUCT_TYPE_GPU_IMAGE_DESC, NULL},
+		    .usage        = usage | CRGPU_IMAGE_USAGE_COLOR_ATTACHMENT | CRGPU_IMAGE_USAGE_TRANSFER_SRC,
+		    .type         = CRGPU_IMAGE_TYPE_2D,
+		    .format       = app->desc->back_buffer_format,
+		    .width        = width,
+		    .height       = height,
+		    .depth        = 1,
+		    .array_layers = 1,
+		    .mip_levels   = 1,
+		    .debug_name   = "head-less back buffer",
+		};
+		CR_RESULT result = crgpu_image_create(app->device, &image_desc, &app->headless_image);
+		if (result == CR_SUCCESS) {
+			const crgpu_image_view_desc view_desc = {
+			    .base              = {CR_STRUCT_TYPE_GPU_IMAGE_VIEW_DESC, NULL},
+			    .parent_image      = app->headless_image,
+			    .type              = CRGPU_IMAGE_VIEW_TYPE_2D,
+			    .subresource_range = {.aspect_mask       = CRGPU_IMAGE_ASPECT_COLOR,
+			                          .base_mip_level    = 0,
+			                          .mip_level_count   = 1,
+			                          .base_array_layer  = 0,
+			                          .array_layer_count = 1},
+			};
+			result = crgpu_image_view_create(app->headless_image, &view_desc, &app->headless_view);
+		}
+		if (CR_FAILED(result)) {
+			fprintf(stderr, "the head-less back buffer (%ux%u): %s\n", width, height, cr_result_str(result));
+			return false;
+		}
+		app->width  = width;
+		app->height = height;
+		return true;
+	}
 
 	// Under --frames or --capture, MAILBOX: the same pixels, without FIFO's
 	// pacing on the compositor, which may stall a window that isn't shown.
 	// Metal takes one drawable at a time and no MAILBOX
 	// (crgpu_swap_chain_create's refusal), so FIFO and one buffer there.
 #if CRGPU_COMPILE_METAL_API
-	const uint32_t buffer_count            = 1;
+	const uint32_t buffer_count           = 1;
 	const CRGPU_PRESENT_MODE present_mode = CRGPU_PRESENT_MODE_FIFO;
 #else
-	const uint32_t buffer_count            = 3;
+	const uint32_t buffer_count           = 3;
 	const CRGPU_PRESENT_MODE present_mode = sample_is_deterministic(app) ? CRGPU_PRESENT_MODE_MAILBOX : CRGPU_PRESENT_MODE_FIFO;
 #endif
-	CRGPU_IMAGE_USAGE usage = app->desc->back_buffer_usage;
-	if (app->capture_path)
-		usage |= CRGPU_IMAGE_USAGE_TRANSFER_SRC;
 	const crgpu_swap_chain_desc desc = {
 	    .base            = {CR_STRUCT_TYPE_GPU_SWAP_CHAIN_DESC, NULL},
 	    .surface         = app->surface,
@@ -466,7 +606,7 @@ static bool create_swap_chain(sample_app *app) {
 	    .buffer_count    = buffer_count,
 	    .format          = app->desc->back_buffer_format,
 	    .present_mode    = present_mode,
-	    .present_scaling = app->present_scaling,
+	    .present_scaling = app->options.present_scaling,
 	    .fullscreen_mode = CRGPU_FULLSCREEN_MODE_WINDOWED,
 	    .usage           = usage,
 	};
@@ -488,32 +628,25 @@ static bool create_swap_chain(sample_app *app) {
 	return true;
 }
 
-// Makes the swap chain again at the window's size, with nothing in flight.
+// Makes the swap chain again at the host's size, with nothing in flight.
 static bool recreate_swap_chain(sample_app *app) {
 	app->size_changed = false;
-	if (app->fixed_back_buffers)
+	if (app->options.fixed_back_buffers || app->headless)
 		return true;
-	int pixel_width  = 0;
-	int pixel_height = 0;
-	if (!SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height)) {
-		fprintf(stderr, "SDL_GetWindowSizeInPixels failed: %s\n", SDL_GetError());
-		return false;
-	}
-	// A window of no size (minimised on some systems) gets no swap chain
+	// A drawable of no size (minimised on some systems) gets no swap chain
 	// until it has one again.
-	if (pixel_width <= 0 || pixel_height <= 0) {
+	if (app->host_width == 0 || app->host_height == 0) {
 		app->size_changed = true;
 		return true;
 	}
-	if ((uint32_t) pixel_width == app->width && (uint32_t) pixel_height == app->height && app->swap_chain)
+	if (app->host_width == app->width && app->host_height == app->height && app->swap_chain)
 		return true;
 	if (!sample_wait_idle(app))
 		return false;
 	// The presentation engine may still hold the last back buffer: the
 	// queue's wait covers the present as well as the work.
 	crgpu_command_queue_wait_idle(app->direct_queue);
-	crgpu_swap_chain_destroy(app->swap_chain);
-	app->swap_chain = NULL;
+	destroy_swap_chain(app);
 	if (!create_swap_chain(app))
 		return false;
 	if (app->callbacks->resize && !app->callbacks->resize(app, app->user, app->width, app->height))
@@ -521,88 +654,73 @@ static bool recreate_swap_chain(sample_app *app) {
 	return true;
 }
 
+void sample_host_resize(sample_app *app, uint32_t width, uint32_t height) {
+	app->host_width   = width;
+	app->host_height  = height;
+	app->size_changed = true;
+}
+
 // ---------------------------------------------------------------------------
-// Events
+// Input
 // ---------------------------------------------------------------------------
 
-static void handle_event(sample_app *app, const SDL_Event *event) {
-	switch (event->type) {
-	case SDL_EVENT_QUIT:
-	case SDL_EVENT_WINDOW_CLOSE_REQUESTED:
-		app->quit = true;
-		break;
-	case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
-		app->size_changed = true;
-		break;
-	case SDL_EVENT_WINDOW_MINIMIZED:
-		app->minimized = true;
-		break;
-	case SDL_EVENT_WINDOW_RESTORED:
-	case SDL_EVENT_WINDOW_MAXIMIZED:
-		app->minimized = false;
-		break;
-	case SDL_EVENT_WINDOW_HIDDEN:
-		app->hidden = true;
-		break;
-	case SDL_EVENT_WINDOW_SHOWN:
-		app->hidden = false;
-		break;
-	case SDL_EVENT_WINDOW_OCCLUDED:
-		app->occluded = true;
-		break;
-	case SDL_EVENT_WINDOW_EXPOSED:
-		app->occluded = false;
-		break;
-	case SDL_EVENT_WINDOW_ENTER_FULLSCREEN:
-		app->fullscreen = true;
-		break;
-	case SDL_EVENT_WINDOW_LEAVE_FULLSCREEN:
-		app->fullscreen = false;
-		break;
-	case SDL_EVENT_KEY_DOWN:
-	case SDL_EVENT_KEY_UP:
-		// Input is none in a deterministic run, but a sample's own scripted
-		// keys (sample_push_scripted_key).
-		if (sample_is_deterministic(app) && event->key.which != SAMPLE_SCRIPTED_KEYBOARD)
-			break;
-		if (event->type == SDL_EVENT_KEY_DOWN && !event->key.repeat) {
-			if (event->key.key == SDLK_ESCAPE) {
-				app->quit = true;
-				break;
-			}
-			if (event->key.key == SDLK_RETURN && (event->key.mod & SDL_KMOD_ALT)) {
-				sample_toggle_fullscreen(app);
-				break;
-			}
+void sample_host_key(sample_app *app, const sample_key_event *event) {
+	// Input is none in a deterministic run, but a sample's own scripted keys
+	// (sample_push_scripted_key).
+	if (sample_is_deterministic(app) && !event->scripted)
+		return;
+	if (event->down && !event->repeat) {
+		if (event->key == SAMPLE_KEY_ESCAPE) {
+			app->quit = true;
+			return;
 		}
-		if (app->callbacks->key)
-			app->callbacks->key(app, app->user, &event->key);
-		break;
-	case SDL_EVENT_MOUSE_MOTION:
-	case SDL_EVENT_MOUSE_BUTTON_DOWN:
-	case SDL_EVENT_MOUSE_BUTTON_UP:
-		if (!sample_is_deterministic(app) && app->callbacks->mouse)
-			app->callbacks->mouse(app, app->user, event);
-		break;
-	default:
-		break;
+		if (event->key == SAMPLE_KEY_RETURN && (event->mod & SAMPLE_MOD_ALT)) {
+			sample_toggle_fullscreen(app);
+			return;
+		}
 	}
+	if (app->callbacks->key)
+		app->callbacks->key(app, app->user, event);
 }
 
-static void pump_events(sample_app *app) {
-	SDL_Event event;
-	while (SDL_PollEvent(&event))
-		handle_event(app, &event);
+void sample_host_pointer(sample_app *app, const sample_pointer_event *event) {
+	if (!sample_is_deterministic(app) && app->callbacks->mouse)
+		app->callbacks->mouse(app, app->user, event);
 }
 
-static bool window_shown(const sample_app *app) { return !app->minimized && !app->hidden && !app->occluded; }
+void sample_host_attitude(sample_app *app, const float q[4]) {
+	if (sample_is_deterministic(app))
+		return;
+	// Yaw about +Y and pitch about +X of the quaternion (x, y, z, w).
+	const float x = q[0], y = q[1], z = q[2], w = q[3];
+	float sin_pitch = 2.0f * (w * x - y * z);
+	if (sin_pitch > 1.0f)
+		sin_pitch = 1.0f;
+	if (sin_pitch < -1.0f)
+		sin_pitch = -1.0f;
+	const float pitch = asinf(sin_pitch);
+	const float yaw   = atan2f(2.0f * (w * y + x * z), 1.0f - 2.0f * (x * x + y * y));
+	if (app->attitude_known && app->callbacks->mouse) {
+		float yaw_delta = yaw - app->attitude_yaw;
+		const float pi  = 3.14159265358979323846f;
+		if (yaw_delta > pi)
+			yaw_delta -= 2.0f * pi;
+		if (yaw_delta < -pi)
+			yaw_delta += 2.0f * pi;
+		const sample_pointer_event look = {.type = SAMPLE_POINTER_LOOK, .dx = yaw_delta, .dy = pitch - app->attitude_pitch};
+		app->callbacks->mouse(app, app->user, &look);
+	}
+	app->attitude_known = true;
+	app->attitude_yaw   = yaw;
+	app->attitude_pitch = pitch;
+}
 
 // ---------------------------------------------------------------------------
 // The capture
 // ---------------------------------------------------------------------------
 
 // Records the back buffer's copy into `readback` (made here), from the
-// layout the sample left it in to PRESENT_SRC.
+// layout the sample left it in to PRESENT_SRC (TRANSFER_SRC head-less).
 static bool record_capture(sample_app *app, sample_frame *frame, crgpu_buffer *out_readback, uint64_t *out_row_pitch) {
 	if (app->width != app->requested_width || app->height != app->requested_height) {
 		fprintf(stderr, "--capture: the back buffers are %ux%u, not the %ux%u asked for\n", app->width, app->height, app->requested_width,
@@ -615,7 +733,7 @@ static bool record_capture(sample_app *app, sample_frame *frame, crgpu_buffer *o
 		fprintf(stderr, "--capture: the back buffer's image: %s\n", CR_FAILED(result) ? cr_result_str(result) : "none");
 		return false;
 	}
-	crgpu_image image = view_desc.parent_image;
+	crgpu_image image   = view_desc.parent_image;
 	uint64_t row_pitch  = 0;
 	uint64_t total_size = 0;
 	crgpu_image_get_buffer_copy_size(image, 0, &row_pitch, &total_size);
@@ -651,7 +769,8 @@ static bool record_capture(sample_app *app, sample_frame *frame, crgpu_buffer *o
 		fprintf(stderr, "--capture: crgpu_command_list_copy_image_to_buffer: %s\n", cr_result_str(result));
 		return false;
 	}
-	crgpu_command_list_image_barrier_view(frame->cmd, frame->back_buffer, CRGPU_IMAGE_LAYOUT_TRANSFER_SRC, CRGPU_IMAGE_LAYOUT_PRESENT_SRC);
+	if (!app->headless)
+		crgpu_command_list_image_barrier_view(frame->cmd, frame->back_buffer, CRGPU_IMAGE_LAYOUT_TRANSFER_SRC, CRGPU_IMAGE_LAYOUT_PRESENT_SRC);
 	*out_row_pitch = row_pitch;
 	return true;
 }
@@ -663,7 +782,7 @@ static bool write_capture(sample_app *app, crgpu_buffer readback, uint64_t row_p
 	const uint64_t size = row_pitch * app->height;
 	void *mapped        = NULL;
 	CR_RESULT result    = crgpu_buffer_map(readback, 0, 0, &mapped);
-	if ((result == CR_SUCCESS))
+	if (result == CR_SUCCESS)
 		result = crgpu_buffer_invalidate(readback, 0, size);
 	if (CR_FAILED(result)) {
 		fprintf(stderr, "--capture: reading the readback buffer: %s\n", cr_result_str(result));
@@ -671,7 +790,8 @@ static bool write_capture(sample_app *app, crgpu_buffer readback, uint64_t row_p
 			crgpu_buffer_unmap(readback);
 		return false;
 	}
-	const bool written = sample_capture_write_png(path, (const uint8_t *) mapped, row_pitch, app->width, app->height, app->desc->back_buffer_format);
+	const bool written =
+	    sample_capture_write_png(path, (const uint8_t *) mapped, row_pitch, app->width, app->height, app->desc->back_buffer_format);
 	crgpu_buffer_unmap(readback);
 	if (written)
 		printf("Captured frame %llu (%ux%u) to %s\n", (unsigned long long) app->frame_number, app->width, app->height, path);
@@ -682,27 +802,29 @@ static bool write_capture(sample_app *app, crgpu_buffer readback, uint64_t row_p
 // A frame
 // ---------------------------------------------------------------------------
 
-typedef enum frame_status { FRAME_DONE, FRAME_SKIPPED, FRAME_FAILED } frame_status;
-
-static frame_status render_frame(sample_app *app, double time, double delta, const char *capture_path) {
+static SAMPLE_FRAME_RESULT render_frame(sample_app *app, double time, double delta, const char *capture_path) {
 	if (app->size_changed && !recreate_swap_chain(app))
-		return FRAME_FAILED;
-	if (app->size_changed || !app->swap_chain)
-		return FRAME_SKIPPED;
+		return SAMPLE_FRAME_FAILED;
+	if (app->size_changed || (!app->swap_chain && !app->headless))
+		return SAMPLE_FRAME_SKIPPED;
 
-	const uint32_t slot = (uint32_t) (app->frame_number % app->frames_in_flight);
+	const uint32_t slot = (uint32_t) (app->frame_number % app->options.frames_in_flight);
 	if (!wait_slot(app, slot))
-		return FRAME_FAILED;
+		return SAMPLE_FRAME_FAILED;
 
-	const uint32_t image_index = crgpu_swap_chain_acquire_next_image(app->swap_chain);
-	if (image_index == CR_UINT32_MAX) {
-		// No back buffer: a surface that changed size under the swap chain
-		// (made again at the next frame), or the device lost.
-		pump_events(app);
-		if (app->size_changed)
-			return FRAME_SKIPPED;
-		fprintf(stderr, "crgpu_swap_chain_acquire_next_image failed: no back buffer to render into\n");
-		return FRAME_FAILED;
+	crgpu_image_view back_buffer = app->headless_view;
+	if (!app->headless) {
+		const uint32_t image_index = crgpu_swap_chain_acquire_next_image(app->swap_chain);
+		if (image_index == CR_UINT32_MAX) {
+			// No back buffer: a surface that changed size under the swap chain
+			// (the host's next resize makes it again), or the device lost.
+			if (app->size_changed || ++app->failed_acquires < SAMPLE_MAX_FAILED_ACQUIRES)
+				return SAMPLE_FRAME_SKIPPED;
+			fprintf(stderr, "crgpu_swap_chain_acquire_next_image failed: no back buffer to render into\n");
+			return SAMPLE_FRAME_FAILED;
+		}
+		app->failed_acquires = 0;
+		back_buffer = crgpu_swap_chain_get_image_view(app->swap_chain, image_index);
 	}
 
 	if (app->callbacks->update)
@@ -711,14 +833,14 @@ static frame_status render_frame(sample_app *app, double time, double delta, con
 	CR_RESULT result = crgpu_command_allocator_reset(app->allocators[slot]);
 	if (CR_FAILED(result)) {
 		fprintf(stderr, "crgpu_command_allocator_reset failed: %s\n", cr_result_str(result));
-		return FRAME_FAILED;
+		return SAMPLE_FRAME_FAILED;
 	}
 	crgpu_command_list_begin(app->lists[slot]);
 	sample_frame frame = {
 	    .index              = slot,
 	    .number             = app->frame_number,
 	    .cmd                = app->lists[slot],
-	    .back_buffer        = crgpu_swap_chain_get_image_view(app->swap_chain, image_index),
+	    .back_buffer        = back_buffer,
 	    .width              = app->width,
 	    .height             = app->height,
 	    .back_buffer_layout = CRGPU_IMAGE_LAYOUT_UNDEFINED,
@@ -726,7 +848,7 @@ static frame_status render_frame(sample_app *app, double time, double delta, con
 	};
 	if (!app->callbacks->render(app, app->user, &frame)) {
 		crgpu_command_list_end(frame.cmd);
-		return FRAME_FAILED;
+		return SAMPLE_FRAME_FAILED;
 	}
 	crgpu_buffer readback = NULL;
 	uint64_t row_pitch    = 0;
@@ -734,9 +856,9 @@ static frame_status render_frame(sample_app *app, double time, double delta, con
 		if (!record_capture(app, &frame, &readback, &row_pitch)) {
 			crgpu_command_list_end(frame.cmd);
 			crgpu_buffer_destroy(readback);
-			return FRAME_FAILED;
+			return SAMPLE_FRAME_FAILED;
 		}
-	} else if (frame.back_buffer_layout != CRGPU_IMAGE_LAYOUT_PRESENT_SRC) {
+	} else if (!app->headless && frame.back_buffer_layout != CRGPU_IMAGE_LAYOUT_PRESENT_SRC) {
 		crgpu_command_list_image_barrier_view(frame.cmd, frame.back_buffer, frame.back_buffer_layout, CRGPU_IMAGE_LAYOUT_PRESENT_SRC);
 	}
 	crgpu_command_list_end(frame.cmd);
@@ -746,7 +868,7 @@ static frame_status render_frame(sample_app *app, double time, double delta, con
 		fprintf(stderr, "render named more than %u semaphores to wait on or signal, or more than %u lists\n", SAMPLE_MAX_FRAME_SEMAPHORES,
 		        SAMPLE_MAX_FRAME_LISTS);
 		crgpu_buffer_destroy(readback);
-		return FRAME_FAILED;
+		return SAMPLE_FRAME_FAILED;
 	}
 	// The sample's own lists, then the frame's.
 	crgpu_command_list lists[SAMPLE_MAX_FRAME_LISTS + 1];
@@ -770,20 +892,21 @@ static frame_status render_frame(sample_app *app, double time, double delta, con
 	if (CR_FAILED(result)) {
 		fprintf(stderr, "crgpu_command_queue_submit failed: %s\n", cr_result_str(result));
 		crgpu_buffer_destroy(readback);
-		return FRAME_FAILED;
+		return SAMPLE_FRAME_FAILED;
 	}
 	app->fence_value += 1;
 	app->slot_values[slot] = app->fence_value;
-	crgpu_swap_chain_present(app->swap_chain);
+	if (app->swap_chain)
+		crgpu_swap_chain_present(app->swap_chain);
 
 	if (capture_path) {
 		const bool written = write_capture(app, readback, row_pitch, capture_path);
 		crgpu_buffer_destroy(readback);
 		if (!written)
-			return FRAME_FAILED;
+			return SAMPLE_FRAME_FAILED;
 	}
 	app->frame_number += 1;
-	return FRAME_DONE;
+	return SAMPLE_FRAME_DONE;
 }
 
 static void update_title(sample_app *app, uint64_t now_ns) {
@@ -793,9 +916,57 @@ static void update_title(sample_app *app, uint64_t now_ns) {
 	app->fps                 = (uint32_t) ((uint64_t) app->fps_frames * 1000000000ull / (now_ns - app->fps_window_start_ns));
 	app->fps_frames          = 0;
 	app->fps_window_start_ns = now_ns;
+	if (!app->host.set_title)
+		return;
 	char title[256];
 	snprintf(title, sizeof(title), "%s - %u fps%s%s", app->desc->name, app->fps, app->title_detail[0] ? " - " : "", app->title_detail);
-	SDL_SetWindowTitle(app->window, title);
+	app->host.set_title(app->host.user, title);
+}
+
+SAMPLE_FRAME_RESULT sample_host_frame(sample_app *app, uint64_t now_ns) {
+	// The scripted keys the framework queued, as the host's events would
+	// have brought them.
+	const uint32_t queued = app->queued_key_count;
+	sample_key_event keys[SAMPLE_MAX_QUEUED_KEYS];
+	memcpy(keys, app->queued_keys, sizeof(keys[0]) * queued);
+	app->queued_key_count = 0;
+	for (uint32_t i = 0; i < queued; ++i)
+		sample_host_key(app, &keys[i]);
+
+	if (app->quit)
+		return SAMPLE_FRAME_FINISHED;
+	if (app->options.frame_limit != 0 && app->frame_number >= app->options.frame_limit)
+		return SAMPLE_FRAME_FINISHED;
+
+	if (!app->timer_started) {
+		app->timer_started       = true;
+		app->start_ns            = now_ns;
+		app->last_ns             = now_ns;
+		app->fps_window_start_ns = now_ns;
+	}
+	double time  = 0.0;
+	double delta = 0.0;
+	if (sample_is_deterministic(app)) {
+		time  = (double) app->frame_number * SAMPLE_FIXED_STEP;
+		delta = SAMPLE_FIXED_STEP;
+	} else {
+		time         = (double) (now_ns - app->start_ns) / 1e9;
+		delta        = (double) (now_ns - app->last_ns) / 1e9;
+		app->last_ns = now_ns;
+	}
+	const bool last                  = app->options.frame_limit != 0 && app->frame_number + 1 == app->options.frame_limit;
+	const SAMPLE_FRAME_RESULT result = render_frame(app, time, delta, last ? app->options.capture_path : NULL);
+	if (result != SAMPLE_FRAME_DONE)
+		return result;
+	update_title(app, now_ns);
+	if (last)
+		return SAMPLE_FRAME_FINISHED;
+	return SAMPLE_FRAME_DONE;
+}
+
+SAMPLE_FRAME_RESULT sample_host_frame_captured(sample_app *app, const char *capture_path) {
+	const double time = (double) app->frame_number * SAMPLE_FIXED_STEP;
+	return render_frame(app, time, SAMPLE_FIXED_STEP, capture_path);
 }
 
 // ---------------------------------------------------------------------------
@@ -866,13 +1037,13 @@ static int run_capture_selftest(sample_app *app) {
 	    .debug_name  = "capture selftest upload",
 	};
 	result = crgpu_buffer_create(app->device, &buffer_desc, &upload);
-	if ((result == CR_SUCCESS)) {
+	if (result == CR_SUCCESS) {
 		buffer_desc.usage       = CRGPU_BUFFER_USAGE_TRANSFER_DST;
 		buffer_desc.memory_kind = CRGPU_MEMORY_KIND_READBACK;
 		buffer_desc.debug_name  = "capture selftest readback";
 		result                  = crgpu_buffer_create(app->device, &buffer_desc, &readback);
 	}
-	if ((result == CR_SUCCESS))
+	if (result == CR_SUCCESS)
 		result = crgpu_buffer_map(upload, 0, 0, &mapped);
 	if (CR_FAILED(result)) {
 		fprintf(stderr, "selftest: the buffers: %s\n", cr_result_str(result));
@@ -915,14 +1086,14 @@ static int run_capture_selftest(sample_app *app) {
 	crgpu_command_list_image_barrier(cmd, image, CRGPU_IMAGE_LAYOUT_UNDEFINED, CRGPU_IMAGE_LAYOUT_TRANSFER_DST);
 	result = crgpu_command_list_copy_buffer_to_image(cmd, upload, image, &copy);
 	crgpu_command_list_image_barrier(cmd, image, CRGPU_IMAGE_LAYOUT_TRANSFER_DST, CRGPU_IMAGE_LAYOUT_TRANSFER_SRC);
-	if ((result == CR_SUCCESS))
+	if (result == CR_SUCCESS)
 		result = crgpu_command_list_copy_image_to_buffer(cmd, image, readback, &copy);
 	crgpu_command_list_end(cmd);
 	if (CR_FAILED(result)) {
 		fprintf(stderr, "selftest: the copies: %s\n", cr_result_str(result));
 		goto done;
 	}
-	crgpu_command_list lists[1] = {cmd};
+	crgpu_command_list lists[1]    = {cmd};
 	const crgpu_submit_desc submit = {
 	    .base               = {CR_STRUCT_TYPE_GPU_SUBMIT_DESC, NULL},
 	    .cmd_lists          = lists,
@@ -941,7 +1112,7 @@ static int run_capture_selftest(sample_app *app) {
 		goto done;
 
 	result = crgpu_buffer_map(readback, 0, 0, &mapped);
-	if ((result == CR_SUCCESS))
+	if (result == CR_SUCCESS)
 		result = crgpu_buffer_invalidate(readback, 0, total_size);
 	if (CR_FAILED(result)) {
 		fprintf(stderr, "selftest: reading back: %s\n", cr_result_str(result));
@@ -956,8 +1127,8 @@ static int run_capture_selftest(sample_app *app) {
 		free(rgba);
 		goto done;
 	}
-	const bool same = memcmp(rgba, expected, (size_t) SELFTEST_WIDTH * SELFTEST_HEIGHT * 4u) == 0;
-	const bool written = sample_png_write(app->capture_selftest_path, rgba, SELFTEST_WIDTH, SELFTEST_HEIGHT);
+	const bool same    = memcmp(rgba, expected, (size_t) SELFTEST_WIDTH * SELFTEST_HEIGHT * 4u) == 0;
+	const bool written = sample_png_write(app->options.capture_selftest_path, rgba, SELFTEST_WIDTH, SELFTEST_HEIGHT);
 	free(rgba);
 	if (!same) {
 		fprintf(stderr, "selftest: the captured pattern differs from the one uploaded\n");
@@ -966,7 +1137,7 @@ static int run_capture_selftest(sample_app *app) {
 	if (!written)
 		goto done;
 	printf("Capture selftest: %ux%u pattern read back and written to %s, identical to the one uploaded\n", SELFTEST_WIDTH, SELFTEST_HEIGHT,
-	       app->capture_selftest_path);
+	       app->options.capture_selftest_path);
 	exit_code = SAMPLE_EXIT_SUCCESS;
 
 done:
@@ -980,134 +1151,32 @@ done:
 }
 
 // ---------------------------------------------------------------------------
-// --resize-test
-// ---------------------------------------------------------------------------
-
-// Renders frames until one is done, pumping events between: a resize may
-// make the next frame wait for the swap chain.
-static bool render_settled_frame(sample_app *app, const char *capture_path) {
-	for (int attempt = 0; attempt < 20; ++attempt) {
-		pump_events(app);
-		const double time        = (double) app->frame_number * SAMPLE_FIXED_STEP;
-		const frame_status status = render_frame(app, time, SAMPLE_FIXED_STEP, capture_path);
-		if (status == FRAME_FAILED)
-			return false;
-		if (status == FRAME_DONE)
-			return true;
-		SDL_Delay(10);
-	}
-	fprintf(stderr, "resize test: no frame could be rendered\n");
-	return false;
-}
-
-static const char *event_name(Uint32 type) {
-	switch (type) {
-	case SDL_EVENT_WINDOW_MINIMIZED: return "minimized";
-	case SDL_EVENT_WINDOW_RESTORED: return "restored";
-	case SDL_EVENT_WINDOW_HIDDEN: return "hidden";
-	case SDL_EVENT_WINDOW_SHOWN: return "shown";
-	case SDL_EVENT_WINDOW_OCCLUDED: return "occluded";
-	case SDL_EVENT_WINDOW_EXPOSED: return "exposed";
-	case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED: return "pixel size changed";
-	case SDL_EVENT_WINDOW_RESIZED: return "resized";
-	default: return NULL;
-	}
-}
-
-static int run_resize_test(sample_app *app) {
-	// Down to 64x48 and back up, odd sizes among them. The capture, if
-	// asked for, is taken at 640x360.
-	static const uint32_t sizes[][2] = {{1024, 600}, {640, 360}, {333, 77}, {64, 48}, {800, 450}, {1280, 720}};
-	bool all_equal                    = true;
-	for (size_t i = 0; i < sizeof(sizes) / sizeof(sizes[0]); ++i) {
-		if (!SDL_SetWindowSize(app->window, (int) sizes[i][0], (int) sizes[i][1]))
-			fprintf(stderr, "SDL_SetWindowSize(%u, %u) failed: %s\n", sizes[i][0], sizes[i][1], SDL_GetError());
-		if (!SDL_SyncWindow(app->window))
-			fprintf(stderr, "SDL_SyncWindow timed out after %ux%u\n", sizes[i][0], sizes[i][1]);
-		// The compositor may not apply a size at once: on KWin over Wayland
-		// (Plasma 6, SDL 3.4) the second request of a run was seen dropped,
-		// whatever the sizes. Wait up to 2 s for the window to reach it,
-		// pumping events, asking once more after 500 ms, and say so.
-		const Uint64 asked_at = SDL_GetTicks();
-		bool asked_again      = false;
-		int reached_width     = 0;
-		int reached_height    = 0;
-		for (;;) {
-			pump_events(app);
-			SDL_GetWindowSizeInPixels(app->window, &reached_width, &reached_height);
-			if (((uint32_t) reached_width == sizes[i][0] && (uint32_t) reached_height == sizes[i][1]) || SDL_GetTicks() > asked_at + 2000)
-				break;
-			if (!asked_again && SDL_GetTicks() > asked_at + 500) {
-				printf("resize test: %ux%u not applied after 500 ms; asked again\n", sizes[i][0], sizes[i][1]);
-				SDL_SetWindowSize(app->window, (int) sizes[i][0], (int) sizes[i][1]);
-				SDL_SyncWindow(app->window);
-				asked_again = true;
-			}
-			SDL_Delay(10);
-		}
-		if ((uint32_t) reached_width != sizes[i][0] || (uint32_t) reached_height != sizes[i][1])
-			printf("resize test: the window stayed %dx%d after asking for %ux%u for 2 s\n", reached_width, reached_height, sizes[i][0], sizes[i][1]);
-		const char *capture = (app->capture_path && sizes[i][0] == 640) ? app->capture_path : NULL;
-		for (int frame = 0; frame < 3; ++frame)
-			if (!render_settled_frame(app, frame == 2 ? capture : NULL))
-				return SAMPLE_EXIT_FAILURE;
-		int pixel_width  = 0;
-		int pixel_height = 0;
-		SDL_GetWindowSizeInPixels(app->window, &pixel_width, &pixel_height);
-		crgpu_swap_chain_desc desc = {.base = {CR_STRUCT_TYPE_GPU_SWAP_CHAIN_DESC, NULL}};
-		const CR_RESULT result     = crgpu_swap_chain_get_desc(app->swap_chain, &desc);
-		const bool equal           = (result == CR_SUCCESS) && desc.width == (uint32_t) pixel_width && desc.height == (uint32_t) pixel_height;
-		printf("resize test: asked %ux%u, window %dx%d pixels, swap chain %ux%u: %s\n", sizes[i][0], sizes[i][1], pixel_width, pixel_height,
-		       desc.width, desc.height, equal ? "equal" : "DIFFERENT");
-		all_equal = all_equal && equal;
-	}
-	// Last, with no frame rendered after it: minimise and restore, and what
-	// SDL reports of them (Wayland's xdg-shell may report no minimised state
-	// and refuse a programmatic restore).
-	const bool minimized = SDL_MinimizeWindow(app->window);
-	SDL_SyncWindow(app->window);
-	const bool restored = SDL_RestoreWindow(app->window);
-	SDL_SyncWindow(app->window);
-	const Uint64 until = SDL_GetTicks() + 500;
-	printf("resize test: SDL_MinimizeWindow %s, SDL_RestoreWindow %s; events:", minimized ? "accepted" : "refused", restored ? "accepted" : "refused");
-	while (SDL_GetTicks() < until) {
-		SDL_Event event;
-		while (SDL_PollEvent(&event)) {
-			const char *name = event_name(event.type);
-			if (name)
-				printf(" %s", name);
-			handle_event(app, &event);
-		}
-		SDL_Delay(10);
-	}
-	printf("\n");
-	return all_equal ? SAMPLE_EXIT_SUCCESS : SAMPLE_EXIT_FAILURE;
-}
-
-// ---------------------------------------------------------------------------
-// The run
+// Creation and destruction
 // ---------------------------------------------------------------------------
 
 // Chooses the adapter: --device's, or the first with every feature.
-static int choose_adapter(sample_app *app, CRGPU_FEATURES required) {
+static int choose_adapter(sample_app *app, report_target *target, CRGPU_FEATURES required) {
 	const crgpu_adapter *adapters = NULL;
 	uint32_t adapter_count        = 0;
 	CR_RESULT result              = crgpu_adapter_enumerate(app->instance, &adapters, &adapter_count);
 	if (CR_FAILED(result) || adapter_count == 0) {
-		fprintf(stderr, "crgpu_adapter_enumerate: %s\n", CR_FAILED(result) ? cr_result_str(result) : "no adapter");
+		report(target, "crgpu_adapter_enumerate: %s", CR_FAILED(result) ? cr_result_str(result) : "no adapter");
 		return SAMPLE_EXIT_FAILURE;
 	}
-	if (app->device_index != UINT32_MAX && app->device_index >= adapter_count) {
-		fprintf(stderr, "--device %u: there are %u adapters\n", app->device_index, adapter_count);
+	const uint32_t device_index = app->options.device_index;
+	if (device_index != UINT32_MAX && device_index >= adapter_count) {
+		report(target, "--device %u: there are %u adapters", device_index, adapter_count);
 		return SAMPLE_EXIT_USAGE;
 	}
+	CRGPU_FEATURES missing_first = 0;
+	char first_name[128]         = "";
 	for (uint32_t i = 0; i < adapter_count; ++i) {
-		if (app->device_index != UINT32_MAX && i != app->device_index)
+		if (device_index != UINT32_MAX && i != device_index)
 			continue;
 		CRGPU_ADAPTER_PROPERTIES properties = {.base = {CR_STRUCT_TYPE_GPU_ADAPTER_PROPERTIES, NULL}};
 		result                              = crgpu_adapter_get_properties(adapters[i], &properties);
 		if (CR_FAILED(result)) {
-			fprintf(stderr, "crgpu_adapter_get_properties(%u): %s\n", i, cr_result_str(result));
+			report(target, "crgpu_adapter_get_properties(%u): %s", i, cr_result_str(result));
 			return SAMPLE_EXIT_FAILURE;
 		}
 		if ((properties.supported_features & required) == required) {
@@ -1115,26 +1184,45 @@ static int choose_adapter(sample_app *app, CRGPU_FEATURES required) {
 			app->adapter_properties = properties;
 			return SAMPLE_EXIT_SUCCESS;
 		}
-		if (app->device_index != UINT32_MAX) {
-			fprintf(stderr, "--device %u (%s) lacks features this sample needs: 0x%llx\n", i, properties.description,
-			        (unsigned long long) (required & ~properties.supported_features));
+		if (device_index != UINT32_MAX) {
+			report(target, "--device %u (%s) lacks features this sample needs: 0x%llx", i, properties.description,
+			       (unsigned long long) (required & ~properties.supported_features));
 			return SAMPLE_EXIT_FEATURE_MISSING;
 		}
+		if (first_name[0] == '\0') {
+			missing_first = required & ~properties.supported_features;
+			snprintf(first_name, sizeof(first_name), "%s", properties.description);
+		}
 	}
-	fprintf(stderr, "None of the %u adapters has every feature this sample needs (0x%llx)\n", adapter_count, (unsigned long long) required);
+	report(target, "None of the %u adapters has every feature this sample needs (0x%llx; %s lacks 0x%llx)", adapter_count,
+	       (unsigned long long) required, first_name, (unsigned long long) missing_first);
 	return SAMPLE_EXIT_FEATURE_MISSING;
 }
 
-static int create_everything(sample_app *app) {
-	const sample_desc *desc = app->desc;
-	const SDL_WindowFlags flags = (desc->resizable && !app->scaling_given) ? SDL_WINDOW_RESIZABLE : 0;
-	app->window = SDL_CreateWindow(desc->name, (int) app->window_width, (int) app->window_height, flags);
-	if (!app->window) {
-		fprintf(stderr, "SDL_CreateWindow failed: %s\n", SDL_GetError());
+// The surface the host gives, or none (head-less).
+static int create_surface(sample_app *app, report_target *target) {
+	if (app->host.create_surface) {
+		if (!app->host.create_surface(app->host.user, app->instance, &app->surface) || !app->surface) {
+			report(target, "the host couldn't make a surface");
+			return SAMPLE_EXIT_FAILURE;
+		}
+		return SAMPLE_EXIT_SUCCESS;
+	}
+	const CR_RESULT result = crgpu_surface_create(app->instance, app->host.window_handle, app->host.display_handle, &app->surface);
+	if (CR_FAILED(result)) {
+		report(target, "crgpu_surface_create failed: %s", cr_result_str(result));
 		return SAMPLE_EXIT_FAILURE;
 	}
+	return SAMPLE_EXIT_SUCCESS;
+}
 
-	const CR_ALLOCATOR gpu_allocator           = cr_allocator_system();
+static int create_everything(sample_app *app, report_target *target) {
+	const sample_desc *desc = app->desc;
+	if ((desc->needs & ~app->host.has) & SAMPLE_HOST_NEEDS_FULLSCREEN) {
+		report(target, "the sample needs a window that goes full screen, which this host hasn't");
+		return SAMPLE_EXIT_FEATURE_MISSING;
+	}
+	const CR_ALLOCATOR gpu_allocator        = cr_allocator_system();
 	const crgpu_instance_desc instance_desc = {
 	    .base                = {CR_STRUCT_TYPE_GPU_INSTANCE_DESC, NULL},
 	    .allocator           = &gpu_allocator,
@@ -1145,14 +1233,14 @@ static int create_everything(sample_app *app) {
 	};
 	CR_RESULT result = crgpu_instance_create(&instance_desc, &app->instance);
 	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_instance_create failed: %s\n", cr_result_str(result));
+		report(target, "crgpu_instance_create failed: %s", cr_result_str(result));
 		return SAMPLE_EXIT_FAILURE;
 	}
-	const CRGPU_FEATURES required = desc->required_features | CRGPU_FEATURE_PRESENT;
-	const int chosen              = choose_adapter(app, required);
+	const CRGPU_FEATURES required = desc->required_features | (app->headless ? 0 : CRGPU_FEATURE_PRESENT);
+	const int chosen              = choose_adapter(app, target, required);
 	if (chosen != SAMPLE_EXIT_SUCCESS)
 		return chosen;
-	app->device_features = required | (desc->optional_features & app->adapter_properties.supported_features);
+	app->device_features     = required | (desc->optional_features & app->adapter_properties.supported_features);
 	uint32_t max_descriptors = desc->max_descriptors;
 	if (desc->budget_bindless_table) {
 #if CRGPU_EXT_BINDLESS
@@ -1160,12 +1248,12 @@ static int create_everything(sample_app *app) {
 		CRGPU_ADAPTER_PROPERTIES properties   = {.base = {CR_STRUCT_TYPE_GPU_ADAPTER_PROPERTIES, &bindless_limits.base}};
 		CR_RESULT limits_result               = crgpu_adapter_get_properties(app->adapter, &properties);
 		if (CR_FAILED(limits_result)) {
-			fprintf(stderr, "crgpu_adapter_get_properties (bindless limits): %s\n", cr_result_str(limits_result));
+			report(target, "crgpu_adapter_get_properties (bindless limits): %s", cr_result_str(limits_result));
 			return SAMPLE_EXIT_FAILURE;
 		}
 		max_descriptors += bindless_limits.max_sampled_images + bindless_limits.max_storage_images + bindless_limits.max_storage_buffers;
 #else
-		fprintf(stderr, "budget_bindless_table: this build has no bindless (CRGPU_EXT_BINDLESS is 0)\n");
+		report(target, "budget_bindless_table: this build has no bindless (CRGPU_EXT_BINDLESS is 0)");
 		return SAMPLE_EXIT_FAILURE;
 #endif
 	}
@@ -1186,52 +1274,54 @@ static int create_everything(sample_app *app) {
 	};
 	result = crgpu_device_create(app->adapter, &device_desc, &app->device);
 	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_device_create failed: %s\n", cr_result_str(result));
+		report(target, "crgpu_device_create failed: %s", cr_result_str(result));
 		return SAMPLE_EXIT_FAILURE;
 	}
 	result = crgpu_command_queue_get(app->device, CRGPU_COMMAND_LIST_TYPE_DIRECT, 0, &app->direct_queue);
-	if ((result == CR_SUCCESS))
+	if (result == CR_SUCCESS)
 		result = crgpu_fence_create(app->device, CRGPU_FENCE_FLAG_NONE, 0, &app->fence);
 	if (CR_FAILED(result)) {
-		fprintf(stderr, "the direct queue and the frames' fence: %s\n", cr_result_str(result));
+		report(target, "the direct queue and the frames' fence: %s", cr_result_str(result));
 		return SAMPLE_EXIT_FAILURE;
 	}
-	for (uint32_t i = 0; i < app->frames_in_flight; ++i) {
+	for (uint32_t i = 0; i < app->options.frames_in_flight; ++i) {
 		const crgpu_command_allocator_desc allocator_desc = {
 		    .base = {CR_STRUCT_TYPE_GPU_COMMAND_ALLOCATOR_DESC, NULL},
 		    .type = CRGPU_COMMAND_LIST_TYPE_DIRECT,
 		};
 		result = crgpu_command_allocator_create(app->device, &allocator_desc, &app->allocators[i]);
-		if ((result == CR_SUCCESS))
+		if (result == CR_SUCCESS)
 			result = crgpu_command_list_create(app->allocators[i], &app->lists[i]);
 		if (CR_FAILED(result)) {
-			fprintf(stderr, "frame %u's allocator and command list: %s\n", i, cr_result_str(result));
+			report(target, "frame %u's allocator and command list: %s", i, cr_result_str(result));
 			return SAMPLE_EXIT_FAILURE;
 		}
 	}
-	if (app->capture_selftest_path)
+	if (app->options.capture_selftest_path)
 		return SAMPLE_EXIT_SUCCESS;
 
-	app->surface = crgpu_create_surface_from_sdl3(app->instance, app->window);
-	if (!app->surface) {
-		fprintf(stderr, "crgpu_create_surface_from_sdl3 failed\n");
+	if (!app->headless) {
+		const int surface = create_surface(app, target);
+		if (surface != SAMPLE_EXIT_SUCCESS)
+			return surface;
+		uint32_t scalings = 0;
+		result            = crgpu_surface_get_present_scalings(app->device, app->surface, &scalings);
+		if (CR_FAILED(result)) {
+			report(target, "crgpu_surface_get_present_scalings failed: %s", cr_result_str(result));
+			return SAMPLE_EXIT_FAILURE;
+		}
+		if (!(scalings & app->options.present_scaling)) {
+			report(target, "The surface doesn't take the --scaling asked for (it takes:%s%s%s)",
+			       (scalings & CRGPU_PRESENT_SCALING_ONE_TO_ONE) ? " one-to-one" : "", (scalings & CRGPU_PRESENT_SCALING_STRETCH) ? " stretch" : "",
+			       (scalings & CRGPU_PRESENT_SCALING_ASPECT_FIT) ? " aspect-fit" : "");
+			return SAMPLE_EXIT_FEATURE_MISSING;
+		}
+	}
+	if (!create_swap_chain(app)) {
+		report(target, "the back buffers couldn't be made");
 		return SAMPLE_EXIT_FAILURE;
 	}
-	uint32_t scalings = 0;
-	result            = crgpu_surface_get_present_scalings(app->device, app->surface, &scalings);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_surface_get_present_scalings failed: %s\n", cr_result_str(result));
-		return SAMPLE_EXIT_FAILURE;
-	}
-	if (!(scalings & app->present_scaling)) {
-		fprintf(stderr, "The surface doesn't take the --scaling asked for (it takes:%s%s%s)\n",
-		        (scalings & CRGPU_PRESENT_SCALING_ONE_TO_ONE) ? " one-to-one" : "", (scalings & CRGPU_PRESENT_SCALING_STRETCH) ? " stretch" : "",
-		        (scalings & CRGPU_PRESENT_SCALING_ASPECT_FIT) ? " aspect-fit" : "");
-		return SAMPLE_EXIT_FEATURE_MISSING;
-	}
-	if (!create_swap_chain(app))
-		return SAMPLE_EXIT_FAILURE;
-	printf("Back buffers: %ux%u, window %ux%u\n", app->width, app->height, app->window_width, app->window_height);
+	printf("Back buffers: %ux%u, window %ux%u\n", app->width, app->height, app->options.window_width, app->options.window_height);
 	return SAMPLE_EXIT_SUCCESS;
 }
 
@@ -1240,7 +1330,7 @@ static void destroy_everything(sample_app *app) {
 		sample_wait_idle(app);
 		crgpu_command_queue_wait_idle(app->direct_queue);
 	}
-	if (app->callbacks->destroy)
+	if (app->initialized && app->callbacks->destroy)
 		app->callbacks->destroy(app, app->user);
 	destroy_one_time(app);
 	for (uint32_t i = 0; i < SAMPLE_MAX_FRAMES_IN_FLIGHT; ++i) {
@@ -1248,101 +1338,108 @@ static void destroy_everything(sample_app *app) {
 		crgpu_command_allocator_destroy(app->allocators[i]);
 	}
 	crgpu_fence_destroy(app->fence);
-	crgpu_swap_chain_destroy(app->swap_chain);
+	destroy_swap_chain(app);
 	crgpu_surface_destroy(app->surface);
 	crgpu_device_destroy(app->device);
 	crgpu_instance_destroy(app->instance);
-	if (app->window)
-		SDL_DestroyWindow(app->window);
 }
 
-static int run_loop(sample_app *app) {
-	const bool deterministic = sample_is_deterministic(app);
-	app->start_ns            = SDL_GetTicksNS();
-	app->last_ns             = app->start_ns;
-	app->fps_window_start_ns = app->start_ns;
-	while (!app->quit) {
-		if (app->frame_limit != 0 && app->frame_number >= app->frame_limit)
-			break;
-		pump_events(app);
-		if (app->quit)
-			break;
-		const uint64_t now_ns = SDL_GetTicksNS();
-		// Nothing is presented while the window isn't shown. A run that must
-		// finish waits a while for it, then says so.
-		if (!window_shown(app)) {
-			if (deterministic) {
-				if (app->hidden_since_ns == 0)
-					app->hidden_since_ns = now_ns;
-				else if (now_ns - app->hidden_since_ns > (uint64_t) SAMPLE_HIDDEN_WAIT_MS * 1000000ull) {
-					fprintf(stderr, "The window stayed %s for %d ms: not run\n", app->minimized ? "minimised" : app->hidden ? "hidden" : "occluded",
-					        SAMPLE_HIDDEN_WAIT_MS);
-					return SAMPLE_EXIT_WINDOW_HIDDEN;
-				}
-			}
-			SDL_WaitEventTimeout(NULL, 50);
-			app->last_ns = SDL_GetTicksNS();
-			continue;
-		}
-		app->hidden_since_ns = 0;
-
-		double time  = 0.0;
-		double delta = 0.0;
-		if (deterministic) {
-			time  = (double) app->frame_number * SAMPLE_FIXED_STEP;
-			delta = SAMPLE_FIXED_STEP;
-		} else {
-			time         = (double) (now_ns - app->start_ns) / 1e9;
-			delta        = (double) (now_ns - app->last_ns) / 1e9;
-			app->last_ns = now_ns;
-		}
-		const bool last           = app->frame_limit != 0 && app->frame_number + 1 == app->frame_limit;
-		const frame_status status = render_frame(app, time, delta, last ? app->capture_path : NULL);
-		if (status == FRAME_FAILED)
-			return SAMPLE_EXIT_FAILURE;
-		if (status == FRAME_SKIPPED) {
-			SDL_WaitEventTimeout(NULL, 10);
-			continue;
-		}
-		update_title(app, SDL_GetTicksNS());
+// Calls the entry, makes the app and parses the arguments into it. On
+// failure *out_app is NULL.
+static int start_app(sample_entry_fn entry_fn, report_target *target, int argc, char **argv, sample_app **out_app) {
+	*out_app = NULL;
+	sample_entry entry;
+	memset(&entry, 0, sizeof(entry));
+	if (!entry_fn || entry_fn(&entry) != SAMPLE_EXIT_SUCCESS || !entry.desc || !entry.callbacks || !entry.callbacks->render) {
+		report(target, "the sample's entry gave no sample");
+		return SAMPLE_EXIT_FAILURE;
 	}
+	sample_app *app = (sample_app *) calloc(1, sizeof(sample_app));
+	if (!app) {
+		report(target, "out of memory for the sample");
+		return SAMPLE_EXIT_FAILURE;
+	}
+	app->desc                     = entry.desc;
+	app->callbacks                = entry.callbacks;
+	app->user                     = entry.user;
+	app->options.device_index     = UINT32_MAX;
+	app->options.frames_in_flight = 2;
+	app->options.window_width     = entry.desc->width;
+	app->options.window_height    = entry.desc->height;
+	app->options.present_scaling  = CRGPU_PRESENT_SCALING_ONE_TO_ONE;
+	const int exit_code           = parse_arguments(app, target, argc, argv);
+	if (exit_code != SAMPLE_EXIT_SUCCESS) {
+		free(app);
+		return exit_code;
+	}
+	*out_app = app;
 	return SAMPLE_EXIT_SUCCESS;
 }
 
-int sample_run(const sample_desc *desc, const sample_callbacks *callbacks, void *user, int argc, char **argv) {
-	sample_app app_storage;
-	memset(&app_storage, 0, sizeof(app_storage));
-	sample_app *app        = &app_storage;
-	app->desc              = desc;
-	app->callbacks         = callbacks;
-	app->user              = user;
-	app->device_index      = UINT32_MAX;
-	app->frames_in_flight  = 2;
-	app->window_width      = desc->width;
-	app->window_height     = desc->height;
-	app->present_scaling   = CRGPU_PRESENT_SCALING_ONE_TO_ONE;
-
-	int exit_code = parse_arguments(app, argc, argv);
+int sample_host_parse(sample_entry_fn entry_fn, int argc, char **argv, sample_options *out_options, char *reason, size_t reason_size) {
+	memset(out_options, 0, sizeof(*out_options));
+	report_target target = {reason, reason_size};
+	if (reason && reason_size > 0)
+		reason[0] = '\0';
+	sample_app *app     = NULL;
+	const int exit_code = start_app(entry_fn, &target, argc, argv, &app);
 	if (exit_code != SAMPLE_EXIT_SUCCESS)
 		return exit_code;
-	app->fixed_back_buffers = !desc->resizable || app->scaling_given;
+	*out_options = app->options;
+	free(app);
+	return SAMPLE_EXIT_SUCCESS;
+}
 
-	if (!SDL_Init(SDL_INIT_VIDEO)) {
-		fprintf(stderr, "SDL_Init failed: %s\n", SDL_GetError());
-		return SAMPLE_EXIT_FAILURE;
+int sample_host_create(sample_entry_fn entry_fn, const sample_host_desc *host, int argc, char **argv, sample_app **out_app, char *reason,
+                       size_t reason_size) {
+	*out_app = NULL;
+	report_target target_storage = {reason, reason_size};
+	report_target *target        = &target_storage;
+	if (reason && reason_size > 0)
+		reason[0] = '\0';
+
+	sample_app *app = NULL;
+	int exit_code   = start_app(entry_fn, target, argc, argv, &app);
+	if (exit_code != SAMPLE_EXIT_SUCCESS)
+		return exit_code;
+	app->host             = *host;
+	app->host.file_folder = NULL; // copied below, not kept
+	app->headless         = !host->create_surface && !host->window_handle;
+	app->host_width       = host->width ? host->width : app->desc->width;
+	app->host_height      = host->height ? host->height : app->desc->height;
+	if (!sample_file_set_folder(host->file_folder)) {
+		report(target, "the files' folder's path is too long");
+		exit_code = SAMPLE_EXIT_FAILURE;
 	}
-	exit_code = create_everything(app);
-	if (exit_code == SAMPLE_EXIT_SUCCESS && app->capture_selftest_path) {
+	if (exit_code == SAMPLE_EXIT_SUCCESS)
+		exit_code = create_everything(app, target);
+	if (exit_code == SAMPLE_EXIT_SUCCESS && app->options.capture_selftest_path) {
 		exit_code = run_capture_selftest(app);
-	} else if (exit_code == SAMPLE_EXIT_SUCCESS) {
-		if (callbacks->init && !callbacks->init(app, user))
-			exit_code = SAMPLE_EXIT_FAILURE;
-		else if (app->resize_test)
-			exit_code = run_resize_test(app);
-		else
-			exit_code = run_loop(app);
+		if (exit_code != SAMPLE_EXIT_SUCCESS)
+			report(target, "the capture selftest failed");
+		destroy_everything(app);
+		free(app);
+		return exit_code;
 	}
+	if (exit_code == SAMPLE_EXIT_SUCCESS) {
+		app->initialized = true;
+		if (app->callbacks->init && !app->callbacks->init(app, app->user)) {
+			report(target, "%s: its init failed", app->desc->name);
+			exit_code = SAMPLE_EXIT_FAILURE;
+		}
+	}
+	if (exit_code != SAMPLE_EXIT_SUCCESS) {
+		destroy_everything(app);
+		free(app);
+		return exit_code;
+	}
+	*out_app = app;
+	return SAMPLE_EXIT_SUCCESS;
+}
+
+void sample_host_destroy(sample_app *app) {
+	if (!app)
+		return;
 	destroy_everything(app);
-	SDL_Quit();
-	return exit_code;
+	free(app);
 }

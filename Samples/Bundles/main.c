@@ -468,9 +468,9 @@ static void bundles_update(sample_app *app, void *user, double time, double delt
 	sample_camera_update(&((Bundles *) user)->camera, (float) delta);
 }
 
-static void bundles_key(sample_app *app, void *user, const SDL_KeyboardEvent *event) {
+static void bundles_key(sample_app *app, void *user, const sample_key_event *event) {
 	Bundles *s = (Bundles *) user;
-	if (event->down && !event->repeat && event->key == SDLK_C) {
+	if (event->down && !event->repeat && event->key == SAMPLE_KEY_C) {
 		s->use_bundles = !s->use_bundles;
 		sample_set_title_detail(app, s->use_bundles ? "Bundles on" : "Bundles off: recorded every frame");
 		printf("Bundles %s\n", s->use_bundles ? "on (recorded once, replayed)" : "off (recorded again every frame)");
@@ -478,7 +478,7 @@ static void bundles_key(sample_app *app, void *user, const SDL_KeyboardEvent *ev
 	sample_camera_on_key(&s->camera, event);
 }
 
-static void bundles_mouse(sample_app *app, void *user, const SDL_Event *event) {
+static void bundles_mouse(sample_app *app, void *user, const sample_pointer_event *event) {
 	(void) app;
 	sample_camera_on_mouse(&((Bundles *) user)->camera, event);
 }
@@ -559,9 +559,13 @@ static void bundles_destroy(sample_app *app, void *user) {
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(Bundles) {
 	// Resizable, as Microsoft's window is: the projection follows the
 	// aspect, and the bundles are recorded again for the new viewport.
+	static const sample_key_binding keys[] = {
+	    {SAMPLE_KEY_C, SAMPLE_MOD_NONE, "Bundles on or off"},
+	    SAMPLE_CAMERA_KEY_BINDINGS,
+	};
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU Bundles",
 	    .width              = 1280,
@@ -573,6 +577,8 @@ int main(int argc, char **argv) {
 	    .max_descriptors = 1024,
 	    .max_samplers    = 64,
 	    .usage           = "  --direct                start with the draws recorded every frame, not the bundles\n",
+	    .keys            = keys,
+	    .key_count       = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
 	};
 	static const sample_callbacks callbacks = {
 	    .parse_argument = bundles_parse_argument,
@@ -586,5 +592,5 @@ int main(int argc, char **argv) {
 	};
 	static Bundles state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

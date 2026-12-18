@@ -342,9 +342,9 @@ static void multisample_update(sample_app *app, void *user, double time, double 
 	((Multisample *) user)->time = time;
 }
 
-static void multisample_key(sample_app *app, void *user, const SDL_KeyboardEvent *event) {
+static void multisample_key(sample_app *app, void *user, const sample_key_event *event) {
 	Multisample *s = (Multisample *) user;
-	if (!event->down || event->repeat || event->key != SDLK_M)
+	if (!event->down || event->repeat || event->key != SAMPLE_KEY_M)
 		return;
 	// The next count the adapter reports, wrapping to 1.
 	uint32_t next = s->samples;
@@ -452,7 +452,10 @@ static void multisample_destroy(sample_app *app, void *user) {
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(Multisample) {
+	static const sample_key_binding keys[] = {
+	    {SAMPLE_KEY_M, SAMPLE_MOD_NONE, "Next sample count"},
+	};
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU Multisample",
 	    .width              = 1280,
@@ -464,6 +467,8 @@ int main(int argc, char **argv) {
 	    .max_samplers    = 4,
 	    .usage           = "  --samples N  start at N samples a pixel: 1, 2, 4 or 8 (default 4; 1 is the feature off)\n"
 	                       "  M            the next sample count the adapter reports\n",
+	    .keys          = keys,
+	    .key_count     = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
 	};
 	static const sample_callbacks callbacks = {
 	    .parse_argument = multisample_parse_argument,
@@ -474,8 +479,8 @@ int main(int argc, char **argv) {
 	    .render         = multisample_render,
 	    .destroy        = multisample_destroy,
 	};
-	Multisample state;
+	static Multisample state;
 	memset(&state, 0, sizeof(state));
 	state.start = 4;
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

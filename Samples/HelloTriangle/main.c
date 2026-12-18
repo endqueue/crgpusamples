@@ -152,7 +152,7 @@ static void hello_destroy(sample_app *app, void *user) {
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(HelloTriangle) {
 	// Resizable, as Microsoft's window is: the back buffers follow it, and
 	// the triangle keeps its place in clip space. --scaling keeps them at
 	// 1280x720 instead, shown in the window by the compositor.
@@ -172,7 +172,7 @@ int main(int argc, char **argv) {
 	    .render  = hello_render,
 	    .destroy = hello_destroy,
 	};
-	HelloTriangle state;
+	static HelloTriangle state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

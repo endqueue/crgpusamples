@@ -99,6 +99,38 @@ copies (the files `Framework/files.txt` lists, into the samples
 configure step, fail when a copy differs. What a sample demonstrates is in
 its own `main.c`, never in the framework.
 
+The framework has two halves, as Microsoft's `DXSample` and
+`Win32Application` (card S122, `SAMPLES_TODO.md` M7). The sample's half
+names nothing of its host: each `main.c` exports itself with
+`SAMPLE_ENTRY(<Sample>)` (its desc, its callbacks, its state), reads
+input in the framework's own types (`SAMPLE_KEY_*`, Win32's virtual-key
+codes, and pointer events) and lists the keys it reads in its desc, which
+`--help` prints. Threads go through `sample_thread.h`. The host's half is
+calls a host drives frame by frame (`sample_host_create`,
+`sample_host_frame`, `sample_host_resize`, its input, `sample_host_destroy`):
+`sample_main()`, the one-line `main()` `SAMPLE_ENTRY` writes, is the desktop
+host over them on SDL3 (`Framework/sample_sdl.c`, the one file with SDL),
+and an app is another. A host may give no surface: the frames are then
+drawn into an image of the framework's own and still captured
+(head-less). A sample that needs what a host lacks (Fullscreen, a window
+that goes full screen) or a feature no adapter has is refused with a
+reason the host can show. `./check_framework.sh` also fails a `main.c`
+that names its host (`TARGET_OS`, UIKit, CoreMotion, SDL, a touch or gyro
+symbol: M7's rule 1).
+
+Not in Microsoft's (M7's rule 3): `sample_host_attitude` turns a host's
+device attitude into look deltas for the camera (`SAMPLE_POINTER_LOOK`),
+off unless the host sends it and never in a `--frames` run.
+
+**Every sample in one binary.** Each sample's `main.c` is also built as an
+object library with `SAMPLE_NO_MAIN` (`<Sample>_entry`), and the
+framework's core once (`crgpusamples_framework`): `samples_all` links them
+all and runs each a few frames head-less through the host's calls
+(`--frames N`, `--capture-dir DIR`), and `framework_tests` tests the
+host's calls, a key list read back, the refusals and the input types.
+Both run under `ctest -C Debug`. Built on the Mac (Metal) 2026-12-18; on
+Vulkan and D3D12 not verified yet.
+
 **Shaders.** Carrottus GPU compiles no shader: a module takes code in the
 format its adapter reports, SPIR-V on Vulkan, DXIL on D3D12, a `.metallib`
 on Metal. Each sample's shaders are Slang
@@ -147,7 +179,7 @@ them):
 
 Alt+Enter toggles borderless full screen. A `--frames` or `--capture` run
 ignores real input; a sample tests its own keys unattended by pushing them
-into its own window's queue (`sample_push_scripted_key`, Fullscreen's
+into its host's own queue (`sample_push_scripted_key`, Fullscreen's
 `--script`). A sample that needs a feature its
 adapter lacks exits 77; a hidden window under `--capture` exits 3.
 
@@ -155,9 +187,12 @@ adapter lacks exits 77; a hidden window under `--capture` exits 3.
 
 `./run_all.sh` builds the Debug preset and runs every sample (or those
 named), in each of its variants (`Samples/<Sample>/runs.txt`), on every
-hardware adapter, `--frames 300 --capture`, under the Vulkan validation
-layer three times: validation, synchronization validation and GPU-assisted
-validation. A run fails on any layer message (GPU-AV's notices of its own
+hardware adapter, `--frames 300 --capture`, under the API's validation:
+on Linux (`linux-vulkan`) the Vulkan validation layer three times
+(validation, synchronization validation and GPU-assisted validation), on
+macOS (`macos-metal`, chosen by `RUN_ALL_PRESET`, the default there)
+Metal's API validation and API plus shader validation, warnings fatal
+(`--modes api,shader`). A run fails on any layer message (GPU-AV's notices of its own
 settings excepted, `Tools/gpuav_allow.txt`), the layer not loaded, an
 unexpected exit, a time limit passed (`Samples/<Sample>/limits.txt`), or a
 capture that differs from the sample's reference
@@ -168,7 +203,9 @@ than 2 of 255, and none by more than 48 (`Tools/imgcmp.c`;
 its adapter reports every feature in `Samples/<Sample>/features.txt`, and
 to exit 77 where it doesn't. The summary and every run's files go to
 `build-<preset>/run_all/<date>/`; references are never written by it, but
-copied in by hand, each looked at. Linux and Wayland only so far.
+copied in by hand, each looked at. Linux under Wayland, and macOS (no
+display or lock check there; a hidden window still exits 3); plain bash
+3.2, the Mac's.
 
 References are per backend and driver: each platform takes and looks at
 its own, never compares against another's.

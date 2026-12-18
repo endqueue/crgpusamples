@@ -622,12 +622,12 @@ static void indexing_update(sample_app *app, void *user, double time, double del
 	sample_camera_update(&((DynamicIndexing *) user)->camera, (float) delta);
 }
 
-static void indexing_key(sample_app *app, void *user, const SDL_KeyboardEvent *event) {
+static void indexing_key(sample_app *app, void *user, const sample_key_event *event) {
 	(void) app;
 	sample_camera_on_key(&((DynamicIndexing *) user)->camera, event);
 }
 
-static void indexing_mouse(sample_app *app, void *user, const SDL_Event *event) {
+static void indexing_mouse(sample_app *app, void *user, const sample_pointer_event *event) {
 	(void) app;
 	sample_camera_on_mouse(&((DynamicIndexing *) user)->camera, event);
 }
@@ -714,8 +714,11 @@ static void indexing_destroy(sample_app *app, void *user) {
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(DynamicIndexing) {
 	// Resizable, as Microsoft's window is: the projection follows the aspect.
+	static const sample_key_binding keys[] = {
+	    SAMPLE_CAMERA_KEY_BINDINGS,
+	};
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU DynamicIndexing",
 	    .width              = 1280,
@@ -730,6 +733,8 @@ int main(int argc, char **argv) {
 	    .max_samplers          = 64,
 	    .budget_bindless_table = true,
 	    .usage                 = "  --decode-bc1-on-cpu     decode the diffuse texture on the CPU, as an adapter without BC does\n",
+	    .keys                  = keys,
+	    .key_count             = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
 	};
 	static const sample_callbacks callbacks = {
 	    .parse_argument = indexing_parse_argument,
@@ -743,5 +748,5 @@ int main(int argc, char **argv) {
 	};
 	static DynamicIndexing state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

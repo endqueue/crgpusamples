@@ -130,10 +130,10 @@ typedef struct NBody {
 	uint64_t thread_fence_value;
 	crgpu_fence frame_fence;
 	crgpu_device device;
-	SDL_Thread *thread;
-	SDL_Mutex *lock;
-	SDL_AtomicInt stop;
-	SDL_AtomicInt failed;
+	sample_thread *thread;
+	sample_mutex *lock;
+	sample_atomic_int stop;
+	sample_atomic_int failed;
 	uint32_t latest;               // under lock: the buffer the last finished step wrote
 	uint64_t last_read[2];         // under lock: the fence value of the last frame drawing each buffer
 	uint64_t steps;                // under lock
@@ -487,7 +487,7 @@ static void record_step(NBody *s, crgpu_command_list cmd, uint32_t source) {
 // False on a failure or a stop.
 static bool thread_wait(NBody *s, crgpu_fence fence, uint64_t value) {
 	for (;;) {
-		if (SDL_GetAtomicInt(&s->stop))
+		if (sample_atomic_get(&s->stop))
 			return false;
 		crgpu_fence fences[1]    = {fence};
 		const uint64_t values[1] = {value};
@@ -504,20 +504,20 @@ static bool thread_wait(NBody *s, crgpu_fence fence, uint64_t value) {
 // The simulation thread: steps as fast as the GPU takes them, each into the
 // buffer the latest step didn't write, once the frames drawing it are done.
 // It alone uses the compute queue, its allocator and its list while it runs.
-static int SDLCALL simulation_thread(void *user) {
+static int simulation_thread(void *user) {
 	NBody *s = (NBody *) user;
-	while (!SDL_GetAtomicInt(&s->stop)) {
-		SDL_LockMutex(s->lock);
+	while (!sample_atomic_get(&s->stop)) {
+		sample_mutex_lock(s->lock);
 		const uint32_t source     = s->latest;
 		const uint64_t last_frame = s->last_read[1 - source];
-		SDL_UnlockMutex(s->lock);
+		sample_mutex_unlock(s->lock);
 		if (!thread_wait(s, s->frame_fence, last_frame))
 			break;
 
 		CR_RESULT result = crgpu_command_allocator_reset(s->thread_allocator);
 		if (CR_FAILED(result)) {
 			fprintf(stderr, "simulation thread: crgpu_command_allocator_reset: %s\n", cr_result_str(result));
-			SDL_SetAtomicInt(&s->failed, 1);
+			sample_atomic_set(&s->failed, 1);
 			break;
 		}
 		crgpu_command_list_begin(s->thread_list);
@@ -534,20 +534,20 @@ static int SDLCALL simulation_thread(void *user) {
 		result = crgpu_command_queue_submit(s->compute_queue, &submit);
 		if (CR_FAILED(result)) {
 			fprintf(stderr, "simulation thread: crgpu_command_queue_submit: %s\n", cr_result_str(result));
-			SDL_SetAtomicInt(&s->failed, 1);
+			sample_atomic_set(&s->failed, 1);
 			break;
 		}
 		s->thread_fence_value += 1;
 		if (!thread_wait(s, s->thread_fence, s->thread_fence_value))
 			break;
 
-		SDL_LockMutex(s->lock);
+		sample_mutex_lock(s->lock);
 		s->latest = 1 - source;
 		s->steps += 1;
-		SDL_UnlockMutex(s->lock);
+		sample_mutex_unlock(s->lock);
 	}
-	if (!SDL_GetAtomicInt(&s->stop))
-		SDL_SetAtomicInt(&s->failed, 1);
+	if (!sample_atomic_get(&s->stop))
+		sample_atomic_set(&s->failed, 1);
 	return 0;
 }
 
@@ -577,14 +577,14 @@ static bool nbody_init(sample_app *app, void *user) {
 			fprintf(stderr, "the simulation's fence: %s\n", cr_result_str(result));
 			return false;
 		}
-		s->lock = SDL_CreateMutex();
+		s->lock = sample_mutex_create();
 		if (!s->lock) {
-			fprintf(stderr, "SDL_CreateMutex: %s\n", SDL_GetError());
+			fprintf(stderr, "sample_mutex_create: %s\n", sample_thread_error());
 			return false;
 		}
-		s->thread = SDL_CreateThread(simulation_thread, "simulation", s);
+		s->thread = sample_thread_create(simulation_thread, "simulation", s);
 		if (!s->thread) {
-			fprintf(stderr, "SDL_CreateThread: %s\n", SDL_GetError());
+			fprintf(stderr, "sample_thread_create: %s\n", sample_thread_error());
 			return false;
 		}
 		sample_set_title_detail(app, "asynchronous compute");
@@ -610,12 +610,12 @@ static void nbody_update(sample_app *app, void *user, double time, double delta)
 	sample_camera_update(&((NBody *) user)->camera, (float) delta);
 }
 
-static void nbody_key(sample_app *app, void *user, const SDL_KeyboardEvent *event) {
+static void nbody_key(sample_app *app, void *user, const sample_key_event *event) {
 	(void) app;
 	sample_camera_on_key(&((NBody *) user)->camera, event);
 }
 
-static void nbody_mouse(sample_app *app, void *user, const SDL_Event *event) {
+static void nbody_mouse(sample_app *app, void *user, const sample_pointer_event *event) {
 	(void) app;
 	sample_camera_on_mouse(&((NBody *) user)->camera, event);
 }
@@ -673,14 +673,14 @@ static bool nbody_render(sample_app *app, void *user, sample_frame *frame) {
 
 	uint32_t drawn = 0;
 	if (s->async) {
-		if (SDL_GetAtomicInt(&s->failed)) {
+		if (sample_atomic_get(&s->failed)) {
 			fprintf(stderr, "the simulation thread stopped\n");
 			return false;
 		}
-		SDL_LockMutex(s->lock);
+		sample_mutex_lock(s->lock);
 		drawn                = s->latest;
 		s->last_read[drawn]  = frame->fence_value;
-		SDL_UnlockMutex(s->lock);
+		sample_mutex_unlock(s->lock);
 	} else if (!s->no_simulation) {
 		if (!submit_step(s, frame))
 			return false;
@@ -747,12 +747,12 @@ static void nbody_destroy(sample_app *app, void *user) {
 	(void) app;
 	NBody *s = (NBody *) user;
 	if (s->thread) {
-		SDL_SetAtomicInt(&s->stop, 1);
-		SDL_WaitThread(s->thread, NULL);
+		sample_atomic_set(&s->stop, 1);
+		sample_thread_wait(s->thread, NULL);
 	}
 	if (s->compute_queue)
 		crgpu_command_queue_wait_idle(s->compute_queue);
-	SDL_DestroyMutex(s->lock);
+	sample_mutex_destroy(s->lock);
 	crgpu_fence_destroy(s->thread_fence);
 	crgpu_command_list_destroy(s->thread_list);
 	crgpu_command_allocator_destroy(s->thread_allocator);
@@ -778,7 +778,10 @@ static void nbody_destroy(sample_app *app, void *user) {
 	}
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(nBodyGravity) {
+	static const sample_key_binding keys[] = {
+	    SAMPLE_CAMERA_KEY_BINDINGS,
+	};
 	static const sample_desc desc = {
 	    .name      = "Carrottus GPU nBodyGravity",
 	    .width     = 1280,
@@ -791,6 +794,8 @@ int main(int argc, char **argv) {
 	    .max_samplers        = 0,
 	    .usage               = "  --async          the interactive form (a simulation thread) under --frames too\n"
 	                           "  --no-simulation  the particles drawn where they start, no step run\n",
+	    .keys              = keys,
+	    .key_count         = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
 	};
 	static const sample_callbacks callbacks = {
 	    .parse_argument = nbody_parse_argument,
@@ -803,5 +808,5 @@ int main(int argc, char **argv) {
 	};
 	static NBody state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

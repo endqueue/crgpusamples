@@ -512,12 +512,12 @@ static void meshlet_update(sample_app *app, void *user, double time, double delt
 	sample_camera_update(&((MeshletRender *) user)->camera, (float) delta);
 }
 
-static void meshlet_key(sample_app *app, void *user, const SDL_KeyboardEvent *event) {
+static void meshlet_key(sample_app *app, void *user, const sample_key_event *event) {
 	(void) app;
 	sample_camera_on_key(&((MeshletRender *) user)->camera, event);
 }
 
-static void meshlet_mouse(sample_app *app, void *user, const SDL_Event *event) {
+static void meshlet_mouse(sample_app *app, void *user, const sample_pointer_event *event) {
 	(void) app;
 	sample_camera_on_mouse(&((MeshletRender *) user)->camera, event);
 }
@@ -590,8 +590,11 @@ static void meshlet_destroy(sample_app *app, void *user) {
 	free(s->mesh.subsets);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(MeshletRender) {
 	// Resizable, as Microsoft's window is: the projection follows the aspect.
+	static const sample_key_binding keys[] = {
+	    SAMPLE_CAMERA_KEY_BINDINGS,
+	};
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU MeshletRender",
 	    .width              = 1280,
@@ -604,6 +607,8 @@ int main(int argc, char **argv) {
 	    .max_descriptors = 1024,
 	    .max_samplers    = 64,
 	    .usage           = "  --cull none|back|front  the pipeline's cull mode (default back, as the original)\n",
+	    .keys            = keys,
+	    .key_count       = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
 	};
 	static const sample_callbacks callbacks = {
 	    .parse_argument = meshlet_parse_argument,
@@ -618,5 +623,5 @@ int main(int argc, char **argv) {
 	static MeshletRender state;
 	memset(&state, 0, sizeof(state));
 	state.cull_mode = CRGPU_CULL_MODE_BACK;
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

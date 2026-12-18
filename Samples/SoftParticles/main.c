@@ -468,7 +468,7 @@ static void particles_destroy(sample_app *app, void *user) {
 	crgpu_buffer_destroy(s->scene_buffer);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(SoftParticles) {
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU SoftParticles",
 	    .width              = 1280,
@@ -488,7 +488,7 @@ int main(int argc, char **argv) {
 	    .render         = particles_render,
 	    .destroy        = particles_destroy,
 	};
-	SoftParticles state;
+	static SoftParticles state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

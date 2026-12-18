@@ -278,7 +278,7 @@ static void bounds_destroy(sample_app *app, void *user) {
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(DepthBoundsTest) {
 	// Resizable, as Microsoft's window is: the back buffers and the depth
 	// buffer follow it, and the triangle keeps its shape.
 	static const sample_desc desc = {
@@ -300,7 +300,7 @@ int main(int argc, char **argv) {
 	    .render  = bounds_render,
 	    .destroy = bounds_destroy,
 	};
-	DepthBoundsTest state;
+	static DepthBoundsTest state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

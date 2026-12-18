@@ -93,8 +93,8 @@ struct Multithreading;
 typedef struct Worker {
 	struct Multithreading *s;
 	uint32_t index;
-	SDL_Thread *thread;
-	SDL_Semaphore *begin;
+	sample_thread *thread;
+	sample_semaphore *begin;
 	// A frame slot's lists, from allocators of their own.
 	crgpu_command_allocator shadow_allocators[SAMPLE_MAX_FRAMES_IN_FLIGHT];
 	crgpu_command_list shadow_lists[SAMPLE_MAX_FRAMES_IN_FLIGHT];
@@ -151,9 +151,9 @@ typedef struct Multithreading {
 	crgpu_command_list mid_lists[SAMPLE_MAX_FRAMES_IN_FLIGHT];
 
 	Worker workers[NUM_CONTEXTS];
-	SDL_Semaphore *done;
-	SDL_AtomicInt stop;
-	SDL_AtomicInt failed;
+	sample_semaphore *done;
+	sample_atomic_int stop;
+	sample_atomic_int failed;
 	// What the workers record for, set by the main thread before it lets
 	// them begin.
 	uint32_t slot;
@@ -800,16 +800,16 @@ static bool record_share(Multithreading *s, Worker *w, uint32_t slot, crgpu_imag
 
 // A worker: waits to be told to record a frame, records its share, says
 // so, until told to stop.
-static int SDLCALL worker_thread(void *user) {
+static int worker_thread(void *user) {
 	Worker *w         = (Worker *) user;
 	Multithreading *s = w->s;
 	for (;;) {
-		SDL_WaitSemaphore(w->begin);
-		if (SDL_GetAtomicInt(&s->stop))
+		sample_semaphore_wait(w->begin);
+		if (sample_atomic_get(&s->stop))
 			break;
 		if (!record_share(s, w, s->slot, s->back_buffer))
-			SDL_SetAtomicInt(&s->failed, 1);
-		SDL_SignalSemaphore(s->done);
+			sample_atomic_set(&s->failed, 1);
+		sample_semaphore_signal(s->done);
 	}
 	return 0;
 }
@@ -881,20 +881,20 @@ static bool mt_init(sample_app *app, void *user) {
 		s->workers[w].index = w;
 	}
 	if (!s->single_threaded) {
-		s->done = SDL_CreateSemaphore(0);
+		s->done = sample_semaphore_create(0);
 		if (!s->done) {
-			fprintf(stderr, "SDL_CreateSemaphore: %s\n", SDL_GetError());
+			fprintf(stderr, "sample_semaphore_create: %s\n", sample_thread_error());
 			return false;
 		}
 		for (uint32_t w = 0; w < NUM_CONTEXTS; ++w) {
-			s->workers[w].begin = SDL_CreateSemaphore(0);
+			s->workers[w].begin = sample_semaphore_create(0);
 			if (!s->workers[w].begin) {
-				fprintf(stderr, "SDL_CreateSemaphore: %s\n", SDL_GetError());
+				fprintf(stderr, "sample_semaphore_create: %s\n", sample_thread_error());
 				return false;
 			}
-			s->workers[w].thread = SDL_CreateThread(worker_thread, "worker", &s->workers[w]);
+			s->workers[w].thread = sample_thread_create(worker_thread, "worker", &s->workers[w]);
 			if (!s->workers[w].thread) {
-				fprintf(stderr, "SDL_CreateThread: %s\n", SDL_GetError());
+				fprintf(stderr, "sample_thread_create: %s\n", sample_thread_error());
 				return false;
 			}
 		}
@@ -906,7 +906,7 @@ static void mt_update(sample_app *app, void *user, double time, double delta) {
 	(void) time;
 	Multithreading *s = (Multithreading *) user;
 	if (s->script_still && s->frames == 10)
-		sample_push_scripted_key(app, SDLK_SPACE, SDL_KMOD_NONE);
+		sample_push_scripted_key(app, SAMPLE_KEY_SPACE, SAMPLE_MOD_NONE);
 
 	const float frame_change = 2.0f * (float) delta;
 	if (s->keys[0])
@@ -939,15 +939,15 @@ static void mt_update(sample_app *app, void *user, double time, double delta) {
 	s->frames += 1;
 }
 
-static void mt_key(sample_app *app, void *user, const SDL_KeyboardEvent *event) {
+static void mt_key(sample_app *app, void *user, const sample_key_event *event) {
 	(void) app;
 	Multithreading *s = (Multithreading *) user;
 	switch (event->key) {
-	case SDLK_LEFT: s->keys[0] = event->down; break;
-	case SDLK_RIGHT: s->keys[1] = event->down; break;
-	case SDLK_UP: s->keys[2] = event->down; break;
-	case SDLK_DOWN: s->keys[3] = event->down; break;
-	case SDLK_SPACE:
+	case SAMPLE_KEY_LEFT: s->keys[0] = event->down; break;
+	case SAMPLE_KEY_RIGHT: s->keys[1] = event->down; break;
+	case SAMPLE_KEY_UP: s->keys[2] = event->down; break;
+	case SAMPLE_KEY_DOWN: s->keys[3] = event->down; break;
+	case SAMPLE_KEY_SPACE:
 		if (event->down && !event->repeat)
 			s->animate = !s->animate;
 		break;
@@ -1034,7 +1034,7 @@ static bool record_mid(Multithreading *s, uint32_t slot) {
 
 static bool mt_render(sample_app *app, void *user, sample_frame *frame) {
 	Multithreading *s       = (Multithreading *) user;
-	const uint64_t start_ns = SDL_GetTicksNS();
+	const uint64_t start_ns = sample_ticks_ns();
 	const uint32_t slot     = frame->index;
 	write_constants(app, s, frame);
 
@@ -1044,15 +1044,15 @@ static bool mt_render(sample_app *app, void *user, sample_frame *frame) {
 	s->back_buffer = frame->back_buffer;
 	if (!s->single_threaded)
 		for (uint32_t w = 0; w < NUM_CONTEXTS; ++w)
-			SDL_SignalSemaphore(s->workers[w].begin);
+			sample_semaphore_signal(s->workers[w].begin);
 	bool ok = record_pre(s, slot, frame->back_buffer) && record_mid(s, slot);
 	if (s->single_threaded) {
 		for (uint32_t w = 0; w < NUM_CONTEXTS; ++w)
 			ok = record_share(s, &s->workers[w], slot, frame->back_buffer) && ok;
 	} else {
 		for (uint32_t w = 0; w < NUM_CONTEXTS; ++w)
-			SDL_WaitSemaphore(s->done);
-		if (SDL_GetAtomicInt(&s->failed))
+			sample_semaphore_wait(s->done);
+		if (sample_atomic_get(&s->failed))
 			ok = false;
 	}
 	if (!ok)
@@ -1072,7 +1072,7 @@ static bool mt_render(sample_app *app, void *user, sample_frame *frame) {
 
 	// The original's title: the CPU's milliseconds a frame for recording,
 	// averaged over 200 frames.
-	s->cpu_ns += SDL_GetTicksNS() - start_ns;
+	s->cpu_ns += sample_ticks_ns() - start_ns;
 	if (++s->title_count == 200) {
 		char detail[64];
 		snprintf(detail, sizeof(detail), "%.4f ms CPU%s", (double) s->cpu_ns / 200.0 / 1e6, s->single_threaded ? ", one thread" : "");
@@ -1086,15 +1086,15 @@ static bool mt_render(sample_app *app, void *user, sample_frame *frame) {
 static void mt_destroy(sample_app *app, void *user) {
 	(void) app;
 	Multithreading *s = (Multithreading *) user;
-	SDL_SetAtomicInt(&s->stop, 1);
+	sample_atomic_set(&s->stop, 1);
 	for (uint32_t w = 0; w < NUM_CONTEXTS; ++w) {
 		if (s->workers[w].thread) {
-			SDL_SignalSemaphore(s->workers[w].begin);
-			SDL_WaitThread(s->workers[w].thread, NULL);
+			sample_semaphore_signal(s->workers[w].begin);
+			sample_thread_wait(s->workers[w].thread, NULL);
 		}
-		SDL_DestroySemaphore(s->workers[w].begin);
+		sample_semaphore_destroy(s->workers[w].begin);
 	}
-	SDL_DestroySemaphore(s->done);
+	sample_semaphore_destroy(s->done);
 	for (uint32_t i = 0; i < SAMPLE_MAX_FRAMES_IN_FLIGHT; ++i) {
 		for (uint32_t w = 0; w < NUM_CONTEXTS; ++w) {
 			crgpu_command_list_destroy(s->workers[w].shadow_lists[i]);
@@ -1133,7 +1133,14 @@ static void mt_destroy(sample_app *app, void *user) {
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(Multithreading) {
+	static const sample_key_binding keys[] = {
+	    {SAMPLE_KEY_LEFT, SAMPLE_MOD_NONE, "Turn left"},
+	    {SAMPLE_KEY_RIGHT, SAMPLE_MOD_NONE, "Turn right"},
+	    {SAMPLE_KEY_UP, SAMPLE_MOD_NONE, "Tilt up"},
+	    {SAMPLE_KEY_DOWN, SAMPLE_MOD_NONE, "Tilt down"},
+	    {SAMPLE_KEY_SPACE, SAMPLE_MOD_NONE, "Lights moving or still"},
+	};
 	static const sample_desc desc = {
 	    .name   = "Carrottus GPU Multithreading",
 	    .width  = WINDOW_WIDTH,
@@ -1147,6 +1154,8 @@ int main(int argc, char **argv) {
 	    .max_samplers       = 16,
 	    .usage              = "  --single-threaded  every list recorded on the main thread (the original's SINGLETHREADED)\n"
 	                          "  --script still     press Space at frame 10: the lights stop\n",
+	    .keys             = keys,
+	    .key_count        = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
 	};
 	static const sample_callbacks callbacks = {
 	    .parse_argument = mt_parse_argument,
@@ -1158,5 +1167,5 @@ int main(int argc, char **argv) {
 	};
 	static Multithreading state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

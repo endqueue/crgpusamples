@@ -1,5 +1,8 @@
 sample_framework.h
 sample_framework.c
+sample_sdl.c
+sample_thread.h
+sample_thread.c
 sample_shader.h
 sample_png.h
 sample_png.c

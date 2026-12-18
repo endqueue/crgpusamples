@@ -8,8 +8,10 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 
-mapfile -t files < <(grep -v '^[[:space:]]*\(#\|$\)' Framework/files.txt)
-mapfile -t listed < <(grep -v '^[[:space:]]*\(#\|$\)' Framework/samples.txt)
+files=()
+while IFS= read -r line; do files+=("$line"); done < <(grep -v '^[[:space:]]*\(#\|$\)' Framework/files.txt)
+listed=()
+while IFS= read -r line; do listed+=("$line"); done < <(grep -v '^[[:space:]]*\(#\|$\)' Framework/samples.txt)
 
 if [ "$#" -gt 0 ]; then
 	samples=("$@")

@@ -542,9 +542,9 @@ static bool resources_resize(sample_app *app, void *user, uint32_t width, uint32
 	return sample_one_time_submit(app, cmd) && staged;
 }
 
-static void resources_key(sample_app *app, void *user, const SDL_KeyboardEvent *event) {
+static void resources_key(sample_app *app, void *user, const sample_key_event *event) {
 	(void) app;
-	if (event->down && !event->repeat && event->key == SDLK_SPACE)
+	if (event->down && !event->repeat && event->key == SAMPLE_KEY_SPACE)
 		((SmallResources *) user)->switch_textures = true;
 }
 
@@ -625,8 +625,11 @@ static void resources_destroy(sample_app *app, void *user) {
 	crgpu_heap_destroy(s->staging_heap);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(SmallResources) {
 	// Resizable, as Microsoft's window is: the quads follow the aspect.
+	static const sample_key_binding keys[] = {
+	    {SAMPLE_KEY_SPACE, SAMPLE_MOD_NONE, "Placed or committed textures"},
+	};
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU SmallResources",
 	    .width              = 1280,
@@ -638,6 +641,8 @@ int main(int argc, char **argv) {
 	    // The caller's to choose, and refused past the adapter's limit.
 	    .max_descriptors = TEXTURE_COUNT,
 	    .max_samplers    = TEXTURE_COUNT,
+	    .keys            = keys,
+	    .key_count       = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
 	};
 	static const sample_callbacks callbacks = {
 	    .init    = resources_init,
@@ -648,5 +653,5 @@ int main(int argc, char **argv) {
 	};
 	static SmallResources state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

@@ -132,3 +132,11 @@ add_subdirectory(Samples/Raytracing)
 add_subdirectory(Samples/StencilOutline)
 add_subdirectory(Samples/SoftParticles)
 add_subdirectory(Samples/Multisample)
+
+# Every sample in one binary (card S122, SAMPLES_TODO.md M7a): the
+# framework's core built once, each sample's entry, and a smoke run that
+# drives each a few frames head-less through the host-driven calls. Then
+# the framework's own tests. After every sample.
+enable_testing()
+crgpusamples_add_framework()
+add_subdirectory(Tests)

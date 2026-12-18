@@ -329,8 +329,8 @@ LibrarySubobjects and the pipelines' forms of the three already ported.
 **M6. Standalone and public polish.** FetchContent of a tagged carrottus;
 CI's GPU runners running `run_all.sh` with captures.
 
-**M7. The samples on iPhone and iPad** (the user's idea, 2026-12-18; its
-card is written by M7a). One app holds every sample, each one runnable
+**M7. The samples on iPhone and iPad** (the user's idea, 2026-12-18;
+card S122). One app holds every sample, each one runnable
 from a list, with play, stop and restart, touch navigation, a row of the
 sample's keys, and an optional gyro look.
 
@@ -380,6 +380,22 @@ builds, by the user's choice of 2026-12-18: an exception to X64).*
   (S81) are identical, so the app builds `Framework/` once with each
   sample's own files.
 - Captures unchanged on every desktop backend after the refactor.
+
+*Built on the Mac (Apple M5 Pro, Metal) 2026-12-18*
+(`prompts/crgpusamples_02_record.md`; shapes in `claude_made_decisions.md`):
+`SAMPLE_ENTRY` and `sample_entry_set`, the host's calls
+(`sample_host_parse`, `_create`, `_frame`, `_resize`, `_key`, `_pointer`,
+`_attitude`, `_destroy`; a head-less host draws into the framework's own
+image), `sample_main()` the SDL host (`Framework/sample_sdl.c`),
+`SAMPLE_KEY_*` (Win32's virtual keys) and pointer events, the key lists,
+`sample_camera_look()` and LOOK events, refusals with a reason
+(`desc->needs`), `sample_thread.h`; every `main.c` changed once (its
+`main()` and its SDL names, card S122); rule 1 in `check_framework.sh`;
+`samples_all` and `framework_tests` over the core built once. Every
+sample's Metal capture the same as before, windowed and head-less. Not
+verified yet: Vulkan (the desktop's check before the owed builds, the
+record's Report), D3D12, `sample_thread.c`'s Win32 half, and Metal's
+ASan and TSan runs (skipped 2026-12-18: the Metal toolchain was missing).
 
 *M7b. The app (tier 3; the Mac).* `apple/`: one universal SwiftUI app
 (card X46: no authoring, so one app laid out by capability: a sidebar on

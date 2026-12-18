@@ -468,18 +468,14 @@ static bool fullscreen_parse_argument(void *user, int argc, char **argv, int *i)
 // the back buffers' size against the display's (in) or the window's own
 // 1280x720 (out).
 static bool check_fullscreen_state(sample_app *app, bool expect_fullscreen) {
-	SDL_Window *window    = sample_window(app);
-	const bool fullscreen = (SDL_GetWindowFlags(window) & SDL_WINDOW_FULLSCREEN) != 0;
+	const bool fullscreen = sample_is_fullscreen(app);
 	uint32_t want_width   = WINDOW_WIDTH;
 	uint32_t want_height  = WINDOW_HEIGHT;
 	if (expect_fullscreen) {
-		const SDL_DisplayMode *mode = SDL_GetDesktopDisplayMode(SDL_GetDisplayForWindow(window));
-		if (!mode) {
-			fprintf(stderr, "--script fullscreen: SDL_GetDesktopDisplayMode: %s\n", SDL_GetError());
+		if (!sample_display_size(app, &want_width, &want_height)) {
+			fprintf(stderr, "--script fullscreen: the display's size isn't known\n");
 			return false;
 		}
-		want_width  = (uint32_t) ((float) mode->w * mode->pixel_density + 0.5f);
-		want_height = (uint32_t) ((float) mode->h * mode->pixel_density + 0.5f);
 	}
 	const bool ok = fullscreen == expect_fullscreen && sample_width(app) == want_width && sample_height(app) == want_height;
 	printf("--script fullscreen: %s, back buffers %ux%u, expected %s at %ux%u: %s\n", fullscreen ? "full screen" : "windowed", sample_width(app),
@@ -496,10 +492,10 @@ static void fullscreen_update(sample_app *app, void *user, double time, double d
 	// The script: keys pushed into the sample's own queue, reaching
 	// fullscreen_key at the next frame's events.
 	if (s->script == SCRIPT_RESOLUTION && (frame == 10 || frame == 11))
-		s->script_failed |= !sample_push_scripted_key(app, SDLK_LEFT, SDL_KMOD_NONE);
+		s->script_failed |= !sample_push_scripted_key(app, SAMPLE_KEY_LEFT, SAMPLE_MOD_NONE);
 	if (s->script == SCRIPT_FULLSCREEN) {
 		if (frame == 10 || frame == 150)
-			s->script_failed |= !sample_push_scripted_key(app, SDLK_SPACE, SDL_KMOD_NONE);
+			s->script_failed |= !sample_push_scripted_key(app, SAMPLE_KEY_SPACE, SAMPLE_MOD_NONE);
 		if (frame == 100)
 			s->script_failed |= !check_fullscreen_state(app, true);
 		if (frame == 250)
@@ -526,19 +522,19 @@ static void fullscreen_update(sample_app *app, void *user, double time, double d
 	m[15] = 1.0f;
 }
 
-static void fullscreen_key(sample_app *app, void *user, const SDL_KeyboardEvent *event) {
+static void fullscreen_key(sample_app *app, void *user, const sample_key_event *event) {
 	Fullscreen *s = (Fullscreen *) user;
 	if (!event->down || event->repeat)
 		return;
 	switch (event->key) {
-	case SDLK_SPACE:
+	case SAMPLE_KEY_SPACE:
 		// As Alt+Enter: the framework makes the swap chain again at the new size.
 		sample_toggle_fullscreen(app);
 		break;
-	case SDLK_LEFT:
-	case SDLK_RIGHT:
-		s->resolution_index = event->key == SDLK_RIGHT ? (s->resolution_index + 1) % RESOLUTION_COUNT
-		                                               : (s->resolution_index + RESOLUTION_COUNT - 1) % RESOLUTION_COUNT;
+	case SAMPLE_KEY_LEFT:
+	case SAMPLE_KEY_RIGHT:
+		s->resolution_index = event->key == SAMPLE_KEY_RIGHT ? (s->resolution_index + 1) % RESOLUTION_COUNT
+		                                                     : (s->resolution_index + RESOLUTION_COUNT - 1) % RESOLUTION_COUNT;
 		// "Wait for the GPU to finish with the resources we're about to free."
 		if (!sample_wait_idle(app) || !create_scene_image(app, s))
 			s->script_failed = true;
@@ -659,7 +655,12 @@ static void fullscreen_destroy(sample_app *app, void *user) {
 	crgpu_buffer_destroy(s->scene_vertex_buffer);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(Fullscreen) {
+	static const sample_key_binding keys[] = {
+	    {SAMPLE_KEY_SPACE, SAMPLE_MOD_NONE, "Full screen or windowed"},
+	    {SAMPLE_KEY_LEFT, SAMPLE_MOD_NONE, "Lower scene resolution"},
+	    {SAMPLE_KEY_RIGHT, SAMPLE_MOD_NONE, "Higher scene resolution"},
+	};
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU Fullscreen - Space or Alt+Enter toggles full screen, Left and Right change the scene's resolution",
 	    .width              = WINDOW_WIDTH,
@@ -669,6 +670,9 @@ int main(int argc, char **argv) {
 	    .max_descriptors    = 1024,
 	    .max_samplers       = 64,
 	    .usage              = "  --script resolution|fullscreen  press the sample's own keys (Left twice, or Space in and out), for run_all.sh\n",
+	    .keys               = keys,
+	    .key_count          = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
+	    .needs              = SAMPLE_HOST_NEEDS_FULLSCREEN,
 	};
 	static const sample_callbacks callbacks = {
 	    .parse_argument = fullscreen_parse_argument,
@@ -679,7 +683,7 @@ int main(int argc, char **argv) {
 	    .key            = fullscreen_key,
 	    .destroy        = fullscreen_destroy,
 	};
-	Fullscreen state;
+	static Fullscreen state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

@@ -452,10 +452,10 @@ static void indirect_update(sample_app *app, void *user, double time, double del
 	}
 }
 
-static void indirect_key(sample_app *app, void *user, const SDL_KeyboardEvent *event) {
+static void indirect_key(sample_app *app, void *user, const sample_key_event *event) {
 	(void) app;
 	ExecuteIndirect *s = (ExecuteIndirect *) user;
-	if (event->down && !event->repeat && event->key == SDLK_SPACE)
+	if (event->down && !event->repeat && event->key == SAMPLE_KEY_SPACE)
 		s->enable_culling = !s->enable_culling;
 }
 
@@ -568,9 +568,12 @@ static void indirect_destroy(sample_app *app, void *user) {
 	crgpu_buffer_destroy(s->vertex_buffer);
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(ExecuteIndirect) {
 	// Resizable, as Microsoft's window is: the projection follows the
 	// aspect, and the culling rectangle the width.
+	static const sample_key_binding keys[] = {
+	    {SAMPLE_KEY_SPACE, SAMPLE_MOD_NONE, "Culling on or off"},
+	};
 	static const sample_desc desc = {
 	    .name      = "Carrottus GPU ExecuteIndirect",
 	    .width     = 1280,
@@ -585,6 +588,8 @@ int main(int argc, char **argv) {
 	    // spare: the caller's to choose, and refused past the adapter's limit.
 	    .max_descriptors = 1024,
 	    .max_samplers    = 64,
+	    .keys            = keys,
+	    .key_count       = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
 	};
 	static const sample_callbacks callbacks = {
 	    .init    = indirect_init,
@@ -594,7 +599,7 @@ int main(int argc, char **argv) {
 	    .key     = indirect_key,
 	    .destroy = indirect_destroy,
 	};
-	ExecuteIndirect state;
+	static ExecuteIndirect state;
 	memset(&state, 0, sizeof(state));
-	return sample_run(&desc, &callbacks, &state, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, &state);
 }

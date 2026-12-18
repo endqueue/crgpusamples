@@ -50,7 +50,7 @@ static bool hello_render(sample_app *app, void *user, sample_frame *frame) {
 	return true;
 }
 
-int main(int argc, char **argv) {
+SAMPLE_ENTRY(HelloWindow) {
 	// Resizable, as Microsoft's window is: the back buffers follow it.
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU HelloWindow",
@@ -66,5 +66,5 @@ int main(int argc, char **argv) {
 	static const sample_callbacks callbacks = {
 	    .render = hello_render,
 	};
-	return sample_run(&desc, &callbacks, NULL, argc, argv);
+	return sample_entry_set(sample_entry_out, &desc, &callbacks, NULL);
 }
