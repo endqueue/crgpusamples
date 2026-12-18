@@ -359,7 +359,8 @@ a second one. So:
    reinterpreted.
 6. No sample README's "how it differs" section gains a line for Apple.
 
-*M7a. The framework, host-driven (tier 2; the build machine).*
+*M7a. The framework, host-driven (tier 2; on the Mac, before the owed
+builds, by the user's choice of 2026-12-18: an exception to X64).*
 - The loop turned out: calls a host drives (create the sample on a
   surface the host gives, a frame, a resize, destroy). `sample_run()`
   becomes the SDL host over those same calls, so desktop and app share
