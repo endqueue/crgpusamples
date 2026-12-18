@@ -394,8 +394,8 @@ image), `sample_main()` the SDL host (`Framework/sample_sdl.c`),
 `samples_all` and `framework_tests` over the core built once. Every
 sample's Metal capture the same as before, windowed and head-less. Not
 verified yet: Vulkan (the desktop's check before the owed builds, the
-record's Report), D3D12, `sample_thread.c`'s Win32 half, and Metal's
-ASan and TSan runs (skipped 2026-12-18: the Metal toolchain was missing).
+record's Report), D3D12, and `sample_thread.c`'s Win32 half. Metal's
+ASan and TSan clean over the same samples and tests.
 
 *M7b. The app (tier 3; the Mac).* `apple/`: one universal SwiftUI app
 (card X46: no authoring, so one app laid out by capability: a sidebar on
