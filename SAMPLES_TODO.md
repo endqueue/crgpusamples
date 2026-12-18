@@ -329,6 +329,71 @@ LibrarySubobjects and the pipelines' forms of the three already ported.
 **M6. Standalone and public polish.** FetchContent of a tagged carrottus;
 CI's GPU runners running `run_all.sh` with captures.
 
+**M7. The samples on iPhone and iPad** (the user's idea, 2026-12-18; its
+card is written by M7a). One app holds every sample, each one runnable
+from a list, with play, stop and restart, touch navigation, a row of the
+sample's keys, and an optional gyro look.
+
+*The rule that keeps the ports 1:1:* Microsoft splits each sample
+(`DXSample`: `OnInit`, `OnUpdate`, `OnRender`, `OnDestroy`,
+`OnKeyDown(UINT8)`) from the one thing that owns the window and the loop
+(`Win32Application`). `Framework/` is our `Win32Application`; the app is
+a second one. So:
+1. The app changes no sample's port. A `main.c` changes once, when its
+   `main()` becomes an exported entry (Microsoft's `Main.cpp` calling
+   `Win32Application::Run`). No sample names `TARGET_OS`, UIKit,
+   CoreMotion, touch or gyro, or branches on its host; a check fails it.
+2. The app's inputs arrive as the inputs the original reads: the key row
+   sends the sample's own keys, touch moves the camera through what
+   `SimpleCamera` does for WASD and the arrows, a sample with no camera
+   in the original gets no touch camera.
+3. What the original lacks (gyro look, pinch) is a `sample_camera`
+   extension, labelled "not in Microsoft's" in the framework's README,
+   off unless the host turns it on, and off under `--frames`/`--capture`.
+4. The iOS capture is compared with the same reference picture as the
+   desktop's. A miss is a Carrottus or framework gap, recorded as one,
+   never a sample change.
+5. A sample that means nothing there (Fullscreen) or lacks its features
+   (Bundles and DynamicIndexing on Metal, mesh shaders or ray tracing on
+   an older GPU family) is shown unavailable with the reason, never
+   reinterpreted.
+6. No sample README's "how it differs" section gains a line for Apple.
+
+*M7a. The framework, host-driven (tier 2; the build machine).*
+- The loop turned out: calls a host drives (create the sample on a
+  surface the host gives, a frame, a resize, destroy). `sample_run()`
+  becomes the SDL host over those same calls, so desktop and app share
+  one path.
+- Each sample's `main()` becomes an exported entry (its desc and
+  callbacks); `main()` is a one-line wrapper for the desktop build.
+- Input in the framework's own types (a key code, a pointer event), not
+  SDL's: closer to `OnKeyDown(UINT8)` than today's callbacks. The SDL
+  host translates.
+- A sample's key bindings listed in its desc (key, label): the app's row
+  and the desktop's `--help` read the one list.
+- `sample_camera` takes moves, a look delta and, as rule 3's extension,
+  an attitude.
+- A sample's features checked before it starts, with a reason the host
+  can show (rule 5).
+- One framework compiled for a binary holding every sample: the copies
+  (S81) are identical, so the app builds `Framework/` once with each
+  sample's own files.
+- Captures unchanged on every desktop backend after the refactor.
+
+*M7b. The app (tier 3; the Mac).* `apple/`: one universal SwiftUI app
+(card X46: no authoring, so one app laid out by capability: a sidebar on
+iPad, a list on iPhone), a test target that runs each sample for N
+frames and compares its capture (rule 4), and a script building
+carrottus and the samples for iOS and the simulator. Swift calls the
+samples' framework only, never `crgpu_*`; it makes the `CAMetalLayer` and
+hands it over. One sample alive at a time, each with its own device.
+Gyro through CoreMotion in the app, passed as an attitude.
+
+*Found while planning:* `crgpu_surface_create()`'s documentation names
+`CAMetalLayer*` under macOS only, though carrottus has `ios-metal`
+presets. M7b finds whether iOS works and is just undocumented, or is a
+gap (a card, tier 1 if the header changes).
+
 ## Decided 2026-11-30 with the user (cards S80 to S83)
 
 - **S80, scope: a.** Every Microsoft sample with a cross-API equivalent;
