@@ -639,17 +639,27 @@ static bool create_swap_chain(sample_app *app) {
 		return true;
 	}
 
-	// Under --frames or --capture, MAILBOX: the same pixels, without FIFO's
-	// pacing on the compositor, which may stall a window that isn't shown.
-	// Metal takes one drawable at a time and no MAILBOX
-	// (crgpu_swap_chain_create's refusal), so FIFO and one buffer there.
-#if CRGPU_COMPILE_METAL_API
-	const uint32_t buffer_count           = 1;
-	const CRGPU_PRESENT_MODE present_mode = CRGPU_PRESENT_MODE_FIFO;
-#else
-	const uint32_t buffer_count           = 3;
-	const CRGPU_PRESENT_MODE present_mode = sample_is_deterministic(app) ? CRGPU_PRESENT_MODE_MAILBOX : CRGPU_PRESENT_MODE_FIFO;
-#endif
+	// What the surface offers (card S95): under --frames or --capture,
+	// MAILBOX where the surface has it (the same pixels, without FIFO's
+	// pacing on the compositor, which may stall a window that isn't shown),
+	// else FIFO, which every surface has (Metal has no MAILBOX). Three back
+	// buffers, brought into the surface's range (Metal's one drawable at a
+	// time; a Vulkan surface may ask more).
+	CRGPU_PRESENT_MODES modes = 0;
+	CR_RESULT asked           = crgpu_surface_get_present_modes(app->device, app->surface, &modes);
+	if (CR_FAILED(asked)) {
+		fprintf(stderr, "crgpu_surface_get_present_modes failed: %s\n", cr_result_str(asked));
+		return false;
+	}
+	uint32_t least = 0, most = 0;
+	asked = crgpu_surface_get_image_count_range(app->device, app->surface, &least, &most);
+	if (CR_FAILED(asked)) {
+		fprintf(stderr, "crgpu_surface_get_image_count_range failed: %s\n", cr_result_str(asked));
+		return false;
+	}
+	const CRGPU_PRESENT_MODE present_mode =
+	    sample_is_deterministic(app) && (modes & CRGPU_PRESENT_MODES_MAILBOX) ? CRGPU_PRESENT_MODE_MAILBOX : CRGPU_PRESENT_MODE_FIFO;
+	const uint32_t buffer_count = 3 < least ? least : 3 > most ? most : 3;
 	const crgpu_swap_chain_desc desc = {
 	    .base            = {CR_STRUCT_TYPE_GPU_SWAP_CHAIN_DESC, NULL},
 	    .surface         = app->surface,
@@ -658,10 +668,16 @@ static bool create_swap_chain(sample_app *app) {
 	    .height          = height,
 	    .buffer_count    = buffer_count,
 	    .format          = app->desc->back_buffer_format,
+	    // Every sample writes encoded values into a UNORM back buffer, or
+	    // has the GPU encode them into an _SRGB one: sRGB either way.
+	    .color_space     = CRGPU_COLOR_SPACE_SRGB_NONLINEAR,
 	    .present_mode    = present_mode,
 	    .present_scaling = app->options.present_scaling,
 	    .fullscreen_mode = CRGPU_FULLSCREEN_MODE_WINDOWED,
 	    .usage           = usage,
+	    // The framework's own frame slots (wait_slot): acquire waits for no
+	    // fewer, so the two keep the same number of frames in flight.
+	    .max_frames_in_flight = app->options.frames_in_flight,
 	};
 	CR_RESULT result = crgpu_swap_chain_create(app->device, &desc, &app->swap_chain);
 	if (CR_FAILED(result)) {
@@ -896,9 +912,8 @@ static SAMPLE_FRAME_RESULT render_frame(sample_app *app, double time, double del
 	}
 	crgpu_command_list_end(frame.cmd);
 
-	if (frame.wait_semaphore_count > SAMPLE_MAX_FRAME_SEMAPHORES || frame.signal_semaphore_count > SAMPLE_MAX_FRAME_SEMAPHORES ||
-	    frame.list_before_count > SAMPLE_MAX_FRAME_LISTS) {
-		fprintf(stderr, "render named more than %u semaphores to wait on or signal, or more than %u lists\n", SAMPLE_MAX_FRAME_SEMAPHORES,
+	if (frame.wait_fence_count > SAMPLE_MAX_FRAME_WAITS || frame.list_before_count > SAMPLE_MAX_FRAME_LISTS) {
+		fprintf(stderr, "render named more than %u fence values to wait on, or more than %u lists\n", SAMPLE_MAX_FRAME_WAITS,
 		        SAMPLE_MAX_FRAME_LISTS);
 		crgpu_buffer_destroy(readback);
 		return SAMPLE_FRAME_FAILED;
@@ -912,11 +927,9 @@ static SAMPLE_FRAME_RESULT render_frame(sample_app *app, double time, double del
 	    .base                   = {CR_STRUCT_TYPE_GPU_SUBMIT_DESC, NULL},
 	    .cmd_lists              = lists,
 	    .cmd_list_count         = frame.list_before_count + 1,
-	    .wait_semaphores        = frame.wait_semaphore_count ? frame.wait_semaphores : NULL,
-	    .wait_semaphore_count   = frame.wait_semaphore_count,
-	    .wait_stage_masks       = frame.wait_semaphore_count ? frame.wait_stage_masks : NULL,
-	    .signal_semaphores      = frame.signal_semaphore_count ? frame.signal_semaphores : NULL,
-	    .signal_semaphore_count = frame.signal_semaphore_count,
+	    .wait_fences            = frame.wait_fence_count ? frame.wait_fences : NULL,
+	    .wait_fence_values      = frame.wait_fence_count ? frame.wait_fence_values : NULL,
+	    .wait_fence_count       = frame.wait_fence_count,
 	    .signal_fence           = app->fence,
 	    .signal_fence_value     = app->fence_value + 1,
 	    .swap_chain             = app->swap_chain,
@@ -929,8 +942,18 @@ static SAMPLE_FRAME_RESULT render_frame(sample_app *app, double time, double del
 	}
 	app->fence_value += 1;
 	app->slot_values[slot] = app->fence_value;
-	if (app->swap_chain)
-		crgpu_swap_chain_present(app->swap_chain);
+	if (app->swap_chain) {
+		const crgpu_present_desc present = {.base = {CR_STRUCT_TYPE_GPU_PRESENT_DESC, NULL}};
+		result                           = crgpu_swap_chain_present(app->swap_chain, &present);
+		if (result == CR_RESULT_GPU_SWAP_CHAIN_OUT_OF_DATE) {
+			// The surface changed under it: made again before the next frame.
+			app->size_changed = true;
+		} else if (CR_FAILED(result)) {
+			fprintf(stderr, "crgpu_swap_chain_present failed: %s\n", cr_result_str(result));
+			crgpu_buffer_destroy(readback);
+			return SAMPLE_FRAME_FAILED;
+		}
+	}
 
 	if (capture_path) {
 		const bool written = write_capture(app, readback, row_pitch, capture_path);

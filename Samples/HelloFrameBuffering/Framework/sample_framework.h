@@ -53,9 +53,9 @@
 // sample_frame::index.
 #define SAMPLE_MAX_FRAMES_IN_FLIGHT 3
 
-// The most semaphores of its own a frame's submission waits on, and signals
-// (sample_frame::wait_semaphores, ::signal_semaphores).
-#define SAMPLE_MAX_FRAME_SEMAPHORES 4
+// The most fence values of its own a frame's submission waits on
+// (sample_frame::wait_fences).
+#define SAMPLE_MAX_FRAME_WAITS 4
 
 // The most command lists of its own a frame submits before its own list
 // (sample_frame::lists_before).
@@ -224,17 +224,14 @@ typedef struct sample_frame {
 	// it has run: what another thread of the sample waits for before it
 	// writes something this frame reads.
 	uint64_t fence_value;
-	// Semaphores of the sample's own the frame's submission waits on (each
-	// at its stage mask, a CRGPU_PIPELINE_STAGE mask) and signals, beside
-	// the swap chain's: work the sample submitted to another queue that this
-	// frame reads, or that waits for this frame. Set by render; none by
-	// default. Each one signalled is waited on once, as binary semaphores
-	// are.
-	crgpu_semaphore wait_semaphores[SAMPLE_MAX_FRAME_SEMAPHORES];
-	uint32_t wait_stage_masks[SAMPLE_MAX_FRAME_SEMAPHORES];
-	uint32_t wait_semaphore_count;
-	crgpu_semaphore signal_semaphores[SAMPLE_MAX_FRAME_SEMAPHORES];
-	uint32_t signal_semaphore_count;
+	// Fences of the sample's own the frame's submission waits on, each until
+	// it reaches its value in wait_fence_values, beside the swap chain's
+	// sync: work the sample submitted to another queue that this frame
+	// reads. Set by render; none by default. Work on another queue that
+	// waits for this frame waits on sample_frame_fence() at #fence_value.
+	crgpu_fence wait_fences[SAMPLE_MAX_FRAME_WAITS];
+	uint64_t wait_fence_values[SAMPLE_MAX_FRAME_WAITS];
+	uint32_t wait_fence_count;
 	// Command lists of the sample's own, closed, submitted in this order
 	// before `cmd` in the frame's one submission (so after the swap chain's
 	// image is acquired, and before the framework's last barriers on the

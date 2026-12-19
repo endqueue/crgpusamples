@@ -15,14 +15,15 @@
 //   Before it writes a buffer it waits on the CPU for the frames that read
 //   it (the frames' fence, sample_frame_fence()); each frame draws the
 //   buffer the last finished step wrote. The original makes the GPU wait
-//   (ID3D12CommandQueue::Wait on a fence); Carrottus GPU's queues wait on
-//   semaphores, which a step and a frame that don't pair one to one can't
-//   use, so the waits are on the CPU, as the original's own compute thread
-//   already waits for each step.
+//   (ID3D12CommandQueue::Wait on a fence); here the waits are on the CPU, as
+//   the original's own compute thread already waits for each step. (Since
+//   card S11 f a Carrottus GPU queue waits on fence values too, as below; the
+//   interactive form keeps its CPU waits.)
 // - Under --frames or --capture: exactly one step a frame, so the picture is
 //   the same every run. Each step is submitted to the compute queue waiting
-//   on a semaphore the last frame signalled (the frame read the buffer the
-//   step now writes), and signals one the frame waits on before it draws.
+//   on the frames' fence at the last frame's value (the frame read the
+//   buffer the step now writes), and signals a fence of its own the frame
+//   waits on before it draws.
 //   --async keeps the interactive form under --frames, to run it under the
 //   layers; its picture isn't deterministic.
 //
@@ -113,14 +114,14 @@ typedef struct NBody {
 	crgpu_shader_module fragment_module;
 	crgpu_graphics_pipeline draw_pipeline;
 
-	// One step a frame: a compute list a frame slot, and the two semaphores
-	// that order a step and a frame.
+	// One step a frame: a compute list a frame slot, and the fence values
+	// that order a step and a frame (card S11 f).
 	crgpu_command_allocator step_allocators[SAMPLE_MAX_FRAMES_IN_FLIGHT];
 	crgpu_command_list step_lists[SAMPLE_MAX_FRAMES_IN_FLIGHT];
-	crgpu_semaphore step_done;
-	crgpu_semaphore frame_done;
-	bool frame_done_signalled; // a frame signalled frame_done no step has waited on
-	uint32_t source;           // the buffer the next step reads; the frame draws the other
+	crgpu_fence step_fence;     // signalled by each step to step_value
+	uint64_t step_value;        // the value the last step signals
+	uint64_t last_frame_value;  // the frames' fence value the last frame signals; 0 before any
+	uint32_t source;            // the buffer the next step reads; the frame draws the other
 
 	// The simulation thread's: its list, its fence, and what it shares with
 	// the frames under `lock`.
@@ -592,11 +593,9 @@ static bool nbody_init(sample_app *app, void *user) {
 		for (uint32_t i = 0; i < sample_frames_in_flight(app); ++i)
 			if (!create_list(device, &s->step_allocators[i], &s->step_lists[i]))
 				return false;
-		result = crgpu_semaphore_create(device, &s->step_done);
-		if ((result == CR_SUCCESS))
-			result = crgpu_semaphore_create(device, &s->frame_done);
+		result = crgpu_fence_create(device, CRGPU_FENCE_FLAG_NONE, 0, &s->step_fence);
 		if (CR_FAILED(result)) {
-			fprintf(stderr, "the semaphores: %s\n", cr_result_str(result));
+			fprintf(stderr, "the steps' fence: %s\n", cr_result_str(result));
 			return false;
 		}
 		sample_set_title_detail(app, "one step a frame");
@@ -633,36 +632,35 @@ static bool submit_step(NBody *s, sample_frame *frame) {
 	record_step(s, cmd, s->source);
 	crgpu_command_list_end(cmd);
 
+	// The step waits for the last frame, which read the buffer it writes
+	// (submitted before it, as a fence wait asks), and signals its own value.
 	crgpu_command_list lists[1]  = {cmd};
-	crgpu_semaphore waits[1]     = {s->frame_done};
-	uint32_t wait_stages[1]      = {CRGPU_PIPELINE_STAGE_COMPUTE_SHADER};
-	crgpu_semaphore signals[1]   = {s->step_done};
+	crgpu_fence waits[1]         = {s->frame_fence};
+	const uint64_t wait_values[1] = {s->last_frame_value};
 	const crgpu_submit_desc desc = {
-	    .base                   = {CR_STRUCT_TYPE_GPU_SUBMIT_DESC, NULL},
-	    .cmd_lists              = lists,
-	    .cmd_list_count         = 1,
-	    .wait_semaphores        = s->frame_done_signalled ? waits : NULL,
-	    .wait_semaphore_count   = s->frame_done_signalled ? 1u : 0u,
-	    .wait_stage_masks       = s->frame_done_signalled ? wait_stages : NULL,
-	    .signal_semaphores      = signals,
-	    .signal_semaphore_count = 1,
+	    .base               = {CR_STRUCT_TYPE_GPU_SUBMIT_DESC, NULL},
+	    .cmd_lists          = lists,
+	    .cmd_list_count     = 1,
+	    .wait_fences        = s->last_frame_value ? waits : NULL,
+	    .wait_fence_values  = s->last_frame_value ? wait_values : NULL,
+	    .wait_fence_count   = s->last_frame_value ? 1u : 0u,
+	    .signal_fence       = s->step_fence,
+	    .signal_fence_value = s->step_value + 1,
 	};
 	result = crgpu_command_queue_submit(s->compute_queue, &desc);
 	if (CR_FAILED(result)) {
 		fprintf(stderr, "crgpu_command_queue_submit (step): %s\n", cr_result_str(result));
 		return false;
 	}
-	s->frame_done_signalled = false;
+	s->step_value += 1;
 
-	// The frame waits for the step before it reads the particles, and
-	// signals the next step's wait.
-	frame->wait_semaphores[0]      = s->step_done;
-	frame->wait_stage_masks[0]     = CRGPU_PIPELINE_STAGE_VERTEX_INPUT;
-	frame->wait_semaphore_count    = 1;
-	frame->signal_semaphores[0]    = s->frame_done;
-	frame->signal_semaphore_count  = 1;
-	s->frame_done_signalled        = true;
-	s->source                      = 1 - s->source;
+	// The frame waits for the step before it reads the particles; the next
+	// step waits for the frame's own value.
+	frame->wait_fences[0]       = s->step_fence;
+	frame->wait_fence_values[0] = s->step_value;
+	frame->wait_fence_count     = 1;
+	s->last_frame_value         = frame->fence_value;
+	s->source                   = 1 - s->source;
 	return true;
 }
 
@@ -756,8 +754,7 @@ static void nbody_destroy(sample_app *app, void *user) {
 	crgpu_fence_destroy(s->thread_fence);
 	crgpu_command_list_destroy(s->thread_list);
 	crgpu_command_allocator_destroy(s->thread_allocator);
-	crgpu_semaphore_destroy(s->frame_done);
-	crgpu_semaphore_destroy(s->step_done);
+	crgpu_fence_destroy(s->step_fence);
 	for (uint32_t i = 0; i < SAMPLE_MAX_FRAMES_IN_FLIGHT; ++i) {
 		crgpu_command_list_destroy(s->step_lists[i]);
 		crgpu_command_allocator_destroy(s->step_allocators[i]);

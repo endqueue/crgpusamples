@@ -196,8 +196,12 @@ typedef struct DynamicIndexing {
 	crgpu_shader_module vertex_module;
 	crgpu_shader_module fragment_module;
 	crgpu_graphics_pipeline pipeline;
-	crgpu_image depth_image;
-	crgpu_image_view depth_view;
+	// One depth buffer a frame slot (sample_frame::index): each frame
+	// clears and rewrites its own, so a frame still in flight is never
+	// written under (card S95: max_frames_in_flight copies of what is
+	// rewritten every frame).
+	crgpu_image depth_images[SAMPLE_MAX_FRAMES_IN_FLIGHT];
+	crgpu_image_view depth_views[SAMPLE_MAX_FRAMES_IN_FLIGHT];
 } DynamicIndexing;
 
 // A buffer of `usage` in UPLOAD memory holding `size` bytes of `data`.
@@ -326,13 +330,20 @@ static bool view_and_register(crgpu_device device, crgpu_image image, crgpu_imag
 	return true;
 }
 
-// The depth buffer at the back buffers' size. Made again on a resize; it
-// is cleared every pass, so it comes from UNDEFINED each frame.
+static void destroy_depth(DynamicIndexing *s) {
+	for (uint32_t i = 0; i < SAMPLE_MAX_FRAMES_IN_FLIGHT; i++) {
+		crgpu_image_view_destroy(s->depth_views[i]);
+		crgpu_image_destroy(s->depth_images[i]);
+		s->depth_views[i]  = NULL;
+		s->depth_images[i] = NULL;
+	}
+}
+
+// The depth buffers at the back buffers' size, one a frame slot. Made again
+// on a resize; each is cleared every pass, so it comes from UNDEFINED each
+// frame its slot comes round.
 static bool create_depth(sample_app *app, DynamicIndexing *s, uint32_t width, uint32_t height) {
-	crgpu_image_view_destroy(s->depth_view);
-	crgpu_image_destroy(s->depth_image);
-	s->depth_view                     = NULL;
-	s->depth_image                    = NULL;
+	destroy_depth(s);
 	const crgpu_image_desc image_desc = {
 	    .base         = {CR_STRUCT_TYPE_GPU_IMAGE_DESC, NULL},
 	    .usage        = CRGPU_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT,
@@ -346,21 +357,23 @@ static bool create_depth(sample_app *app, DynamicIndexing *s, uint32_t width, ui
 	    .clear_value  = {.format = CRGPU_FORMAT_D32_FLOAT, .depth_stencil = {.depth = 1.0f, .stencil = 0}},
 	    .debug_name   = "depth",
 	};
-	CR_RESULT result = crgpu_image_create(sample_device(app), &image_desc, &s->depth_image);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_image_create (depth): %s\n", cr_result_str(result));
-		return false;
-	}
-	const crgpu_image_view_desc view_desc = {
-	    .base              = {CR_STRUCT_TYPE_GPU_IMAGE_VIEW_DESC, NULL},
-	    .parent_image      = s->depth_image,
-	    .type              = CRGPU_IMAGE_VIEW_TYPE_2D,
-	    .subresource_range = {.aspect_mask = CRGPU_ASPECT_DEPTH_BIT, .base_mip_level = 0, .mip_level_count = 1, .base_array_layer = 0, .array_layer_count = 1},
-	};
-	result = crgpu_image_view_create(s->depth_image, &view_desc, &s->depth_view);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_image_view_create (depth): %s\n", cr_result_str(result));
-		return false;
+	for (uint32_t i = 0; i < sample_frames_in_flight(app); i++) {
+		CR_RESULT result = crgpu_image_create(sample_device(app), &image_desc, &s->depth_images[i]);
+		if (CR_FAILED(result)) {
+			fprintf(stderr, "crgpu_image_create (depth): %s\n", cr_result_str(result));
+			return false;
+		}
+		const crgpu_image_view_desc view_desc = {
+		    .base              = {CR_STRUCT_TYPE_GPU_IMAGE_VIEW_DESC, NULL},
+		    .parent_image      = s->depth_images[i],
+		    .type              = CRGPU_IMAGE_VIEW_TYPE_2D,
+		    .subresource_range = {.aspect_mask = CRGPU_ASPECT_DEPTH_BIT, .base_mip_level = 0, .mip_level_count = 1, .base_array_layer = 0, .array_layer_count = 1},
+		};
+		result = crgpu_image_view_create(s->depth_images[i], &view_desc, &s->depth_views[i]);
+		if (CR_FAILED(result)) {
+			fprintf(stderr, "crgpu_image_view_create (depth): %s\n", cr_result_str(result));
+			return false;
+		}
 	}
 	return true;
 }
@@ -648,13 +661,13 @@ static bool indexing_render(sample_app *app, void *user, sample_frame *frame) {
 	}
 
 	crgpu_command_list_image_barrier_view(cmd, frame->back_buffer, CRGPU_IMAGE_LAYOUT_UNDEFINED, CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-	crgpu_command_list_image_barrier(cmd, s->depth_image, CRGPU_IMAGE_LAYOUT_UNDEFINED, CRGPU_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+	crgpu_command_list_image_barrier(cmd, s->depth_images[frame->index], CRGPU_IMAGE_LAYOUT_UNDEFINED, CRGPU_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 	const crgpu_rendering_begin_desc rendering_desc = {
 	    .base = {CR_STRUCT_TYPE_GPU_RENDERING_BEGIN_DESC, NULL},
 	    .color_attachments =
 	        {{.image_view = frame->back_buffer, .load_op = CRGPU_LOAD_OP_CLEAR, .store_op = CRGPU_STORE_OP_STORE, .clear_color = {0.0f, 0.2f, 0.4f, 1.0f}}},
 	    .color_attachment_count = 1,
-	    .depth_attachment = {.image_view = s->depth_view, .depth_load_op = CRGPU_LOAD_OP_CLEAR, .depth_store_op = CRGPU_STORE_OP_STORE, .clear_depth = 1.0f},
+	    .depth_attachment = {.image_view = s->depth_views[frame->index], .depth_load_op = CRGPU_LOAD_OP_CLEAR, .depth_store_op = CRGPU_STORE_OP_STORE, .clear_depth = 1.0f},
 	    .width            = frame->width,
 	    .height           = frame->height,
 	};
@@ -687,8 +700,7 @@ static bool indexing_render(sample_app *app, void *user, sample_frame *frame) {
 static void indexing_destroy(sample_app *app, void *user) {
 	DynamicIndexing *s        = (DynamicIndexing *) user;
 	const crgpu_device device = sample_device(app);
-	crgpu_image_view_destroy(s->depth_view);
-	crgpu_image_destroy(s->depth_image);
+	destroy_depth(s);
 	crgpu_graphics_pipeline_destroy(s->pipeline);
 	crgpu_shader_module_destroy(s->fragment_module);
 	crgpu_shader_module_destroy(s->vertex_module);

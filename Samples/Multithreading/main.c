@@ -121,8 +121,12 @@ typedef struct Multithreading {
 	crgpu_image_view texture_views[SQUIDROOM_TEXTURE_COUNT];
 	crgpu_sampler wrap_sampler;
 	crgpu_sampler clamp_sampler;
-	crgpu_image depth_image;
-	crgpu_image_view depth_view;
+	// One main depth buffer a frame slot, as the shadow maps: each frame
+	// clears and rewrites its own, so a frame still in flight is never
+	// written under (card S95: max_frames_in_flight copies of what is
+	// rewritten every frame).
+	crgpu_image depth_images[SAMPLE_MAX_FRAMES_IN_FLIGHT];
+	crgpu_image_view depth_views[SAMPLE_MAX_FRAMES_IN_FLIGHT];
 	crgpu_image shadow_maps[SAMPLE_MAX_FRAMES_IN_FLIGHT];
 	crgpu_image_view shadow_views[SAMPLE_MAX_FRAMES_IN_FLIGHT];
 	sample_per_frame_buffer scene_constants;
@@ -780,7 +784,7 @@ static bool record_share(Multithreading *s, Worker *w, uint32_t slot, crgpu_imag
 	    .base                   = {CR_STRUCT_TYPE_GPU_RENDERING_BEGIN_DESC, NULL},
 	    .color_attachments      = {{.image_view = back_buffer, .load_op = CRGPU_LOAD_OP_LOAD, .store_op = CRGPU_STORE_OP_STORE}},
 	    .color_attachment_count = 1,
-	    .depth_attachment       = {.image_view = s->depth_view, .depth_load_op = CRGPU_LOAD_OP_LOAD, .depth_store_op = CRGPU_STORE_OP_STORE},
+	    .depth_attachment       = {.image_view = s->depth_views[slot], .depth_load_op = CRGPU_LOAD_OP_LOAD, .depth_store_op = CRGPU_STORE_OP_STORE},
 	    .width                  = WINDOW_WIDTH,
 	    .height                 = WINDOW_HEIGHT,
 	};
@@ -854,11 +858,11 @@ static bool mt_init(sample_app *app, void *user) {
 		fprintf(stderr, "The adapter doesn't render to and sample D32_FLOAT\n");
 		return false;
 	}
-	if (!load_scene(app, s) ||
-	    !create_depth(device, CRGPU_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT, "depth", &s->depth_image, &s->depth_view))
+	if (!load_scene(app, s))
 		return false;
 	for (uint32_t i = 0; i < frames; ++i)
-		if (!create_depth(device, CRGPU_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT | CRGPU_IMAGE_USAGE_SAMPLED, "shadow map", &s->shadow_maps[i],
+		if (!create_depth(device, CRGPU_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT, "depth", &s->depth_images[i], &s->depth_views[i]) ||
+		    !create_depth(device, CRGPU_IMAGE_USAGE_DEPTH_STENCIL_ATTACHMENT | CRGPU_IMAGE_USAGE_SAMPLED, "shadow map", &s->shadow_maps[i],
 		                  &s->shadow_views[i]))
 			return false;
 	if (!sample_per_frame_buffer_create(app, CRGPU_BUFFER_USAGE_UNIFORM, sizeof(SceneConstants), "scene constants", &s->scene_constants) ||
@@ -992,14 +996,14 @@ static bool record_pre(Multithreading *s, uint32_t slot, crgpu_image_view back_b
 	}
 	crgpu_command_list_begin(cmd);
 	crgpu_command_list_image_barrier_view(cmd, back_buffer, CRGPU_IMAGE_LAYOUT_UNDEFINED, CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL);
-	crgpu_command_list_image_barrier(cmd, s->depth_image, CRGPU_IMAGE_LAYOUT_UNDEFINED, CRGPU_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
+	crgpu_command_list_image_barrier(cmd, s->depth_images[slot], CRGPU_IMAGE_LAYOUT_UNDEFINED, CRGPU_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 	crgpu_command_list_image_barrier(cmd, s->shadow_maps[slot], CRGPU_IMAGE_LAYOUT_UNDEFINED, CRGPU_IMAGE_LAYOUT_DEPTH_STENCIL_ATTACHMENT_OPTIMAL);
 	const crgpu_rendering_begin_desc clear_scene = {
 	    .base = {CR_STRUCT_TYPE_GPU_RENDERING_BEGIN_DESC, NULL},
 	    .color_attachments =
 	        {{.image_view = back_buffer, .load_op = CRGPU_LOAD_OP_CLEAR, .store_op = CRGPU_STORE_OP_STORE, .clear_color = {0.0f, 0.0f, 0.0f, 1.0f}}},
 	    .color_attachment_count = 1,
-	    .depth_attachment = {.image_view = s->depth_view, .depth_load_op = CRGPU_LOAD_OP_CLEAR, .depth_store_op = CRGPU_STORE_OP_STORE, .clear_depth = 1.0f},
+	    .depth_attachment = {.image_view = s->depth_views[slot], .depth_load_op = CRGPU_LOAD_OP_CLEAR, .depth_store_op = CRGPU_STORE_OP_STORE, .clear_depth = 1.0f},
 	    .width            = WINDOW_WIDTH,
 	    .height           = WINDOW_HEIGHT,
 	};
@@ -1108,6 +1112,8 @@ static void mt_destroy(sample_app *app, void *user) {
 		crgpu_command_allocator_destroy(s->mid_allocators[i]);
 		crgpu_image_view_destroy(s->shadow_views[i]);
 		crgpu_image_destroy(s->shadow_maps[i]);
+		crgpu_image_view_destroy(s->depth_views[i]);
+		crgpu_image_destroy(s->depth_images[i]);
 	}
 	crgpu_graphics_pipeline_destroy(s->shadow_pipeline);
 	crgpu_graphics_pipeline_destroy(s->scene_pipeline);
@@ -1123,8 +1129,6 @@ static void mt_destroy(sample_app *app, void *user) {
 	sample_per_frame_buffer_destroy(&s->scene_constants);
 	crgpu_sampler_destroy(s->clamp_sampler);
 	crgpu_sampler_destroy(s->wrap_sampler);
-	crgpu_image_view_destroy(s->depth_view);
-	crgpu_image_destroy(s->depth_image);
 	for (uint32_t i = 0; i < SQUIDROOM_TEXTURE_COUNT; ++i) {
 		crgpu_image_view_destroy(s->texture_views[i]);
 		crgpu_image_destroy(s->textures[i]);
