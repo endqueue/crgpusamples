@@ -362,7 +362,7 @@ static void multisample_key(sample_app *app, void *user, const sample_key_event 
 		fprintf(stderr, "The %ux targets weren't made\n", s->samples);
 }
 
-static void draw_plant(crgpu_command_list cmd, crgpu_graphics_pipeline pipeline, const Plant *p, double time, float aspect) {
+static bool draw_plant(crgpu_command_list cmd, crgpu_graphics_pipeline pipeline, const Plant *p, double time, float aspect) {
 	const float turn = p->turn + p->speed * (float) (p->leaf ? time : sin(time * 0.8 + p->centre[0] * 3.0));
 	const Push push  = {
         {cosf(turn), sinf(turn), p->size, p->depth},
@@ -370,7 +370,7 @@ static void draw_plant(crgpu_command_list cmd, crgpu_graphics_pipeline pipeline,
         {p->color[0], p->color[1], p->color[2], 1.0f},
     };
 	crgpu_command_list_push_graphics_constants(cmd, pipeline, 0, sizeof(push), &push);
-	crgpu_command_list_draw(cmd, 6, 0);
+	return sample_recorded(crgpu_command_list_draw(cmd, 6, 0), "crgpu_command_list_draw");
 }
 
 static bool multisample_render(sample_app *app, void *user, sample_frame *frame) {
@@ -415,7 +415,8 @@ static bool multisample_render(sample_app *app, void *user, sample_frame *frame)
 	const crgpu_graphics_pipeline pipeline = s->pipelines[count_index(s->samples)];
 	crgpu_command_list_bind_graphics_pipeline(cmd, pipeline);
 	for (uint32_t i = 0; i < LEAF_COUNT + BLADE_COUNT; ++i)
-		draw_plant(cmd, pipeline, &s->plants[i], s->time, aspect);
+		if (!draw_plant(cmd, pipeline, &s->plants[i], s->time, aspect))
+			return false;
 
 	crgpu_command_list_end_rendering(cmd);
 	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;

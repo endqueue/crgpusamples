@@ -322,6 +322,13 @@ CRGPU_FORMAT sample_back_buffer_format(const sample_app *app) { return app->desc
 uint32_t sample_width(const sample_app *app) { return app->width; }
 uint32_t sample_height(const sample_app *app) { return app->height; }
 uint32_t sample_frames_in_flight(const sample_app *app) { return app->options.frames_in_flight; }
+bool sample_recorded(CR_RESULT result, const char *call) {
+	if (!CR_FAILED(result))
+		return true;
+	fprintf(stderr, "%s: %s\n", call, cr_result_str(result));
+	return false;
+}
+
 bool sample_is_deterministic(const sample_app *app) {
 	return app->options.frame_limit != 0 || app->options.capture_path || app->options.resize_test;
 }

@@ -471,7 +471,8 @@ static bool indirect_render(sample_app *app, void *user, sample_frame *frame) {
 		const uint32_t dispatch_group_count = (TRIANGLE_COUNT + COMPUTE_THREAD_BLOCK_SIZE - 1) / COMPUTE_THREAD_BLOCK_SIZE;
 		crgpu_command_list_bind_compute_pipeline(cmd, s->compute_pipeline);
 		crgpu_command_list_bind_compute_descriptor_sets(cmd, s->compute_pipeline, 0, &s->compute_sets[frame->index], 1);
-		crgpu_command_list_dispatch(cmd, dispatch_group_count, 1, 1);
+		if (!sample_recorded(crgpu_command_list_dispatch(cmd, dispatch_group_count, 1, 1), "crgpu_command_list_dispatch"))
+			return false;
 		const crgpu_buffer_barrier post_dispatch_barrier = {
 		    .base         = {CR_STRUCT_TYPE_GPU_BUFFER_BARRIER, NULL},
 		    .buffer       = output,
@@ -526,8 +527,9 @@ static bool indirect_render(sample_app *app, void *user, sample_frame *frame) {
 	for (uint32_t first = 0; first < TRIANGLE_COUNT;) {
 		const uint32_t left  = TRIANGLE_COUNT - first;
 		const uint32_t count = left < s->max_draw_indirect_count ? left : s->max_draw_indirect_count;
-		crgpu_command_list_draw_indirect(cmd, s->enable_culling ? output : s->input_commands_buffer, (uint64_t) first * sizeof(IndirectCommand),
-		                                 count, sizeof(IndirectCommand));
+		if (!sample_recorded(crgpu_command_list_draw_indirect(cmd, s->enable_culling ? output : s->input_commands_buffer, (uint64_t) first * sizeof(IndirectCommand),
+		                                 count, sizeof(IndirectCommand)), "crgpu_command_list_draw_indirect"))
+			return false;
 		first += count;
 	}
 	crgpu_command_list_end_rendering(cmd);

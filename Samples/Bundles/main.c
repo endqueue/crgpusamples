@@ -155,7 +155,8 @@ static bool record_city_draws(
 			fprintf(stderr, "crgpu_command_list_bind_graphics_descriptor_sets_dynamic: %s\n", cr_result_str(bound));
 			return false;
 		}
-		crgpu_command_list_draw_indexed(target, index_count, 0, 0);
+		if (!sample_recorded(crgpu_command_list_draw_indexed(target, index_count, 0, 0), "crgpu_command_list_draw_indexed"))
+			return false;
 	}
 	return true;
 }

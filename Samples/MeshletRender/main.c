@@ -564,7 +564,8 @@ static bool meshlet_render(sample_app *app, void *user, sample_frame *frame) {
 			const uint32_t left    = s->mesh.subsets[i].count - first;
 			const PushConstants pc = {.index_bytes = s->mesh.index_bytes, .meshlet_offset = s->mesh.subsets[i].offset, .first_meshlet = first};
 			crgpu_command_list_push_graphics_constants(cmd, s->pipeline, 0, sizeof(pc), &pc);
-			crgpu_command_list_dispatch_mesh(cmd, left < MAX_GROUPS_PER_DISPATCH ? left : MAX_GROUPS_PER_DISPATCH, 1, 1);
+			if (!sample_recorded(crgpu_command_list_dispatch_mesh(cmd, left < MAX_GROUPS_PER_DISPATCH ? left : MAX_GROUPS_PER_DISPATCH, 1, 1), "crgpu_command_list_dispatch_mesh"))
+				return false;
 		}
 	}
 	crgpu_command_list_end_rendering(cmd);

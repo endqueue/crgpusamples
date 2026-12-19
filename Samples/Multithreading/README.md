@@ -64,10 +64,6 @@ Multithreading [--device N] [--frames N] [--capture PATH] [--frames-in-flight N]
 - One submission a frame. The original submits the shadow lists as soon
   as they are recorded and the rest after, so the GPU starts on them
   sooner.
-- The shadow pipeline has an empty fragment shader where the original's
-  has none: a Carrottus gap, no pipeline without a fragment stage
-  (`CR_RESULT_GPU_VERTEX_AND_FRAGMENT_SHADER_REQUIRED`; a draft for it is
-  listed for this run's Part 7). The picture is the same.
 - Each pass is a render pass of its own in its own list, begun with its
   attachments loaded; the clears are a pass with no draw in the first
   list. The original sets its render targets in each list and clears with

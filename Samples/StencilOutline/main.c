@@ -303,7 +303,7 @@ static void outline_update(sample_app *app, void *user, double time, double delt
 	((StencilOutline *) user)->time = time;
 }
 
-static void draw_shape(crgpu_command_list cmd, crgpu_graphics_pipeline pipeline, const Shape *shape, double time, float aspect, float scale,
+static bool draw_shape(crgpu_command_list cmd, crgpu_graphics_pipeline pipeline, const Shape *shape, double time, float aspect, float scale,
                        const float color[4]) {
 	const float turn = shape->turn + shape->speed * (float) time;
 	const Push push  = {
@@ -312,7 +312,7 @@ static void draw_shape(crgpu_command_list cmd, crgpu_graphics_pipeline pipeline,
         {color[0], color[1], color[2], color[3]},
     };
 	crgpu_command_list_push_graphics_constants(cmd, pipeline, 0, sizeof(push), &push);
-	crgpu_command_list_draw(cmd, shape->vertex_count, shape->first_vertex);
+	return sample_recorded(crgpu_command_list_draw(cmd, shape->vertex_count, shape->first_vertex), "crgpu_command_list_draw");
 }
 
 static bool outline_render(sample_app *app, void *user, sample_frame *frame) {
@@ -350,7 +350,8 @@ static bool outline_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_bind_graphics_pipeline(cmd, s->shape_pipeline);
 	for (int i = 0; i < SHAPE_COUNT; ++i) {
 		crgpu_command_list_set_stencil_reference(cmd, s->shapes[i].stencil);
-		draw_shape(cmd, s->shape_pipeline, &s->shapes[i], s->time, aspect, 1.0f, s->shapes[i].color);
+		if (!draw_shape(cmd, s->shape_pipeline, &s->shapes[i], s->time, aspect, 1.0f, s->shapes[i].color))
+			return false;
 	}
 
 	// Each outline is kept off its own shape's number. The bind left the
@@ -360,7 +361,8 @@ static bool outline_render(sample_app *app, void *user, sample_frame *frame) {
 	for (int i = 0; i < SHAPE_COUNT; ++i) {
 		if (!s->stencil_off)
 			crgpu_command_list_set_stencil_reference(cmd, s->shapes[i].stencil);
-		draw_shape(cmd, s->outline_pipeline, &s->shapes[i], s->time, aspect, OUTLINE_SCALE, outline_color);
+		if (!draw_shape(cmd, s->outline_pipeline, &s->shapes[i], s->time, aspect, OUTLINE_SCALE, outline_color))
+			return false;
 	}
 
 	crgpu_command_list_end_rendering(cmd);

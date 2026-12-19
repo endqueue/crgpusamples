@@ -601,7 +601,8 @@ static bool resources_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->vertex_binding);
 	for (uint32_t n = 0; n < TEXTURE_COUNT; n++) {
 		crgpu_command_list_bind_graphics_descriptor_sets(cmd, s->pipeline, 0, &s->texture_sets[n], 1);
-		crgpu_command_list_draw(cmd, 4, n * 4);
+		if (!sample_recorded(crgpu_command_list_draw(cmd, 4, n * 4), "crgpu_command_list_draw"))
+			return false;
 	}
 	crgpu_command_list_end_rendering(cmd);
 	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;

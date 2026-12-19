@@ -791,7 +791,8 @@ static bool instancing_render(sample_app *app, void *user, sample_frame *frame) 
 			// A whole group per meshlet per instance, but the last meshlet's,
 			// pack_count instances to a group.
 			const uint32_t groups = (draw->subset.count - 1u) * count + (count + draw->pack_count - 1u) / draw->pack_count;
-			crgpu_command_list_dispatch_mesh(cmd, groups, 1, 1);
+			if (!sample_recorded(crgpu_command_list_dispatch_mesh(cmd, groups, 1, 1), "crgpu_command_list_dispatch_mesh"))
+				return false;
 		}
 	}
 	crgpu_command_list_end_rendering(cmd);

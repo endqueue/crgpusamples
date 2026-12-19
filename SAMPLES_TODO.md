@@ -28,6 +28,52 @@ It is not an engine: Microsoft's MiniEngine and ModelViewer are what Rend
 is for (`rabbittus/CLAUDE.md`, Hazel the bar), and they have no place
 here.
 
+## Identity (decided with the user 2026-12-19)
+
+**Microsoft's curriculum and code shape; Endqueue's content, look and
+devices.**
+
+- **Kept from Microsoft:** the list of samples and their names (without
+  `D3D12`), one feature a sample, and each `main.c` read top to bottom in
+  the original's shape (`OnInit`, `OnUpdate`, `OnRender`, `OnDestroy`),
+  every `crgpu_*` call in sight. The 1:1 correspondence is the maturity
+  test (job 2), so the curriculum is not ours to redesign.
+- **Ours, the content:** every mesh and texture CC0 from its author or
+  made by our code (card S129, `../prompts/crgpusamples_03_own_meshes.md`),
+  chosen as **one set**: one palette, one kind of light, one family of
+  plain subjects across the samples, instead of the original's
+  unrelated city, room, robot and dragon. The picture is ours by design;
+  the feature shown is the original's.
+- **Ours, the samples Microsoft lacks:** a sample of our own for each
+  Carrottus GPU feature with no Microsoft sample (StencilOutline,
+  SoftParticles and Multisample so far; M4's list), favouring what
+  matters on our targets: tile-based GPUs, unified memory, Metal's paths.
+- **Ours, the devices:** the phone and tablet are first-class hosts of the
+  same C samples (M7 on iPhone and iPad, M8 on Android), not ports of a
+  desktop app.
+
+**Gadgets** (gyro, touch, pinch, haptics) on top of M7's rules 1 to 6,
+which they never bend:
+1. A gadget shows the sample's feature; none is decoration.
+2. **On a port of Microsoft's,** a gadget drives only inputs the original
+   reads (its keys, its camera; rule 2) or a framework extension
+   labelled "not in Microsoft's" (rule 3), never a new input in `main.c`.
+   Examples: Fullscreen's resize by turning the device (once rule 5
+   allows it there), the key row as sliders where the original's keys
+   step a value (DepthBoundsTest's bounds), Multithreading's per-thread
+   timings in the host's overlay.
+3. **On a sample of our own,** the sample may read the framework's
+   pointer and look events itself, since it has no original to stay
+   true to: Multisample's pinch to the edges and a toggle of the sample
+   count, SoftParticles' particles pushed by touch. Still no host name in
+   `main.c` (rule 1).
+4. Every gadget is off under `--frames`/`--capture`/`-still`: captures
+   and `run_all.sh` never read a sensor (rule 3).
+
+A gadget that needs a port to read something the original doesn't
+(nBodyGravity's particles pulled by touch, Raytracing's light by tilt)
+is a sample of our own beside the port, not a change to it.
+
 ## Where it stands (2026-11-30)
 
 *Since: 20 samples on a shared framework, each with a reference image
@@ -126,8 +172,14 @@ Each deviation in the README that is a Carrottus gap, not a choice:
 
 - **No pipeline without a fragment stage** (`CR_RESULT_GPU_VERTEX_AND_FRAGMENT_SHADER_REQUIRED`)
   and **no colour write mask**: DepthBoundsTest's depth-only priming pass.
-  Depth pre-passes and shadow maps need both (Multithreading's shadow pass
-  has an empty fragment shader). *Drafted 2026-12-01: card S89.*
+  Depth pre-passes and shadow maps need both. *Built in carrottus
+  2026-12-19 (card S89, `../prompts/owed_builds_12_s89_record.md`):*
+  Multithreading's shadow pass has no fragment stage since, its empty
+  shader removed. **Owed:** DepthBoundsTest's deviation. Its first pass
+  shares the pass with the back buffer, so it keeps its fragment stage and
+  takes a write mask of 0 (`crgpu_graphics_pipeline_color_write_desc`);
+  its picture then changes (the bounds window over the background, as the
+  original's), and a new reference is looked at and copied in by hand.
 - **No static samplers, no border colour:** HelloTexture (and Fullscreen's
   clamp). *Drafted 2026-12-01: card S90.*
 - **No combined image sampler on Metal:** HelloTexture splits them.
@@ -156,6 +208,18 @@ Each deviation in the README that is a Carrottus gap, not a choice:
 - **Found by the 2026-11-30 to 12-01 run, drafted:** a resource used on
   two queue kinds (S94), the swap chain's frames in flight and present
   modes (S95), a buffer's largest range and const input arrays (S96).
+- **Draws and dispatches return a result** (cards S55 and S56, built
+  2026-12-19 on the Fedora desktop): every sample reads it through the
+  framework's `sample_recorded()`, which prints the call and the code, and
+  its render returns false. No sample is refused on RADV (`run_all.sh`,
+  the owed builds chain's step 11 record); Metal and D3D12 not verified yet.
+- **Found 2026-12-19, not yet looked into:** `samples_all` under
+  `run_validated.sh --mode sync` reports two
+  `SYNC-HAZARD-WRITE-AFTER-WRITE` (a barrier's layout move against the
+  previous submission's colour store) that no sample shows alone
+  (`run_all.sh`); present before the draw and dispatch checks (the owed
+  builds chain's step 11 record). Which variant's image it is, and whether
+  the hold is the framework's between variants.
 
 ### Craft: how each sample is made
 
@@ -432,6 +496,16 @@ presets. M7b finds whether iOS works and is just undocumented, or is a
 gap (a card, tier 1 if the header changes). *Answered 2026-12-18: it works (HelloTriangle on a
 `CAMetalLayer` on the iPhone 18 Pro, matching its reference); the doc
 line is card S124.*
+
+**M8. The samples on Android** (the Identity section, 2026-12-19). The
+same C samples in a thin Kotlin host, laid out as M7's app (X46: one app
+by capability), the framework's host calls through JNI, sensors and touch
+mapped onto the same pointer and look events. Waits on Carrottus on
+Android (cards S47, S67: Vulkan 1.3, a device that reports it, minimum
+API level 33 by S66). Worth more than parity: the first samples on a
+tile-based Vulkan driver (Adreno, Mali), where the Vulkan backend's
+captures are expected to find Carrottus cards. Rule 4 holds: the same
+reference pictures. Not planned in detail yet.
 
 ## Decided 2026-11-30 with the user (cards S80 to S83)
 

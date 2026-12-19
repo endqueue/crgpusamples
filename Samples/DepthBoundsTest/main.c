@@ -248,7 +248,8 @@ static bool bounds_render(sample_app *app, void *user, sample_frame *frame) {
 
 	// The depth attachment primed with the triangle's own depths.
 	crgpu_command_list_bind_graphics_pipeline(cmd, s->prime_pipeline);
-	crgpu_command_list_draw(cmd, 3, 0);
+	if (!sample_recorded(crgpu_command_list_draw(cmd, 3, 0), "crgpu_command_list_draw"))
+		return false;
 
 	// The bounds window slides across [0, 0.25] from each end, as the
 	// original's sinf does.
@@ -256,7 +257,8 @@ static bool bounds_render(sample_app *app, void *user, sample_frame *frame) {
 	if (s->depth_bounds)
 		crgpu_command_list_set_depth_bounds(cmd, 0.0f + f, 1.0f - f);
 	crgpu_command_list_bind_graphics_pipeline(cmd, s->bounds_pipeline);
-	crgpu_command_list_draw(cmd, 3, 0);
+	if (!sample_recorded(crgpu_command_list_draw(cmd, 3, 0), "crgpu_command_list_draw"))
+		return false;
 	if (s->depth_bounds)
 		crgpu_command_list_set_depth_bounds(cmd, 0.0f, 1.0f);
 

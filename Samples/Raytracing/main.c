@@ -1261,7 +1261,8 @@ static bool rt_record_setup(RtSample *s, const RtBuildPlan *plan, const RtWriter
 		crgpu_command_list_bind_compute_pipeline(cmd, s->writer_pipeline);
 		crgpu_command_list_bind_compute_descriptor_sets(cmd, s->writer_pipeline, 0, &s->writer_set, 1);
 		crgpu_command_list_push_compute_constants(cmd, s->writer_pipeline, 0, sizeof(*gpu_instance), gpu_instance);
-		crgpu_command_list_dispatch(cmd, 1, 1, 1);
+		if (!sample_recorded(crgpu_command_list_dispatch(cmd, 1, 1, 1), "crgpu_command_list_dispatch"))
+			return false;
 		const crgpu_buffer_barrier written =
 		    buffer_barrier(s->instances, CRGPU_RESOURCE_STATE_UNORDERED_ACCESS, CRGPU_RESOURCE_STATE_ACCELERATION_STRUCTURE_BUILD_INPUT);
 		crgpu_command_list_pipeline_barrier(cmd, &written, 1, NULL, 0);
@@ -1502,7 +1503,8 @@ static bool rt_render(sample_app *app, void *user, sample_frame *frame) {
 		break;
 	}
 	}
-	crgpu_command_list_dispatch(cmd, (frame->width + TRACE_GROUP_SIZE - 1) / TRACE_GROUP_SIZE, (frame->height + TRACE_GROUP_SIZE - 1) / TRACE_GROUP_SIZE, 1);
+	if (!sample_recorded(crgpu_command_list_dispatch(cmd, (frame->width + TRACE_GROUP_SIZE - 1) / TRACE_GROUP_SIZE, (frame->height + TRACE_GROUP_SIZE - 1) / TRACE_GROUP_SIZE, 1), "crgpu_command_list_dispatch"))
+		return false;
 	crgpu_command_list_image_barrier(cmd, s->output, CRGPU_IMAGE_LAYOUT_GENERAL, CRGPU_IMAGE_LAYOUT_SHADER_READ_ONLY);
 
 	// The present pass: the output drawn onto the back buffer.
@@ -1522,7 +1524,8 @@ static bool rt_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_viewports(cmd, 0, 1, &viewport);
 	const CRGPU_SCISSOR_RECT scissor = {.x = 0, .y = 0, .width = (float) frame->width, .height = (float) frame->height};
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
-	crgpu_command_list_draw(cmd, 3, 0);
+	if (!sample_recorded(crgpu_command_list_draw(cmd, 3, 0), "crgpu_command_list_draw"))
+		return false;
 	crgpu_command_list_end_rendering(cmd);
 	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 	return true;

@@ -472,8 +472,8 @@ static bool create_list(crgpu_device device, crgpu_command_allocator *out_alloca
 // Records one step: particles[source] read, particles[1 - source] written.
 // Both buffers start the submission in COMMON (crgpu_buffer_barrier), and
 // the barrier out of it orders the step after what earlier submissions on
-// this queue did with them.
-static void record_step(NBody *s, crgpu_command_list cmd, uint32_t source) {
+// this queue did with them. False, printed, if the dispatch was refused.
+static bool record_step(NBody *s, crgpu_command_list cmd, uint32_t source) {
 	const crgpu_buffer_barrier to_storage[2] = {
 	    {.base = {CR_STRUCT_TYPE_GPU_BUFFER_BARRIER, NULL}, .buffer = s->particles[0], .state_before = CRGPU_RESOURCE_STATE_COMMON, .state_after = CRGPU_RESOURCE_STATE_UNORDERED_ACCESS},
 	    {.base = {CR_STRUCT_TYPE_GPU_BUFFER_BARRIER, NULL}, .buffer = s->particles[1], .state_before = CRGPU_RESOURCE_STATE_COMMON, .state_after = CRGPU_RESOURCE_STATE_UNORDERED_ACCESS},
@@ -481,7 +481,7 @@ static void record_step(NBody *s, crgpu_command_list cmd, uint32_t source) {
 	crgpu_command_list_pipeline_barrier(cmd, to_storage, 2, NULL, 0);
 	crgpu_command_list_bind_compute_pipeline(cmd, s->compute_pipeline);
 	crgpu_command_list_bind_compute_descriptor_sets(cmd, s->compute_pipeline, 0, &s->compute_sets[source], 1);
-	crgpu_command_list_dispatch(cmd, TILE_COUNT, 1, 1);
+	return sample_recorded(crgpu_command_list_dispatch(cmd, TILE_COUNT, 1, 1), "crgpu_command_list_dispatch");
 }
 
 // A wait on `fence` reaching `value`, in slices, so a stop request ends it.
@@ -522,8 +522,12 @@ static int simulation_thread(void *user) {
 			break;
 		}
 		crgpu_command_list_begin(s->thread_list);
-		record_step(s, s->thread_list, source);
+		const bool stepped = record_step(s, s->thread_list, source);
 		crgpu_command_list_end(s->thread_list);
+		if (!stepped) {
+			sample_atomic_set(&s->failed, 1);
+			break;
+		}
 		crgpu_command_list lists[1]    = {s->thread_list};
 		const crgpu_submit_desc submit = {
 		    .base               = {CR_STRUCT_TYPE_GPU_SUBMIT_DESC, NULL},
@@ -629,8 +633,10 @@ static bool submit_step(NBody *s, sample_frame *frame) {
 		return false;
 	}
 	crgpu_command_list_begin(cmd);
-	record_step(s, cmd, s->source);
+	const bool stepped = record_step(s, cmd, s->source);
 	crgpu_command_list_end(cmd);
+	if (!stepped)
+		return false;
 
 	// The step waits for the last frame, which read the buffer it writes
 	// (submitted before it, as a fence wait asks), and signals its own value.
@@ -735,7 +741,8 @@ static bool nbody_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
 	const crgpu_vertex_buffer_binding binding = {.buffer = s->particles[drawn], .offset = 0, .size = (uint64_t) PADDED_PARTICLE_COUNT * sizeof(Particle)};
 	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &binding);
-	crgpu_command_list_draw_instanced(cmd, 6, PARTICLE_COUNT, 0, 0);
+	if (!sample_recorded(crgpu_command_list_draw_instanced(cmd, 6, PARTICLE_COUNT, 0, 0), "crgpu_command_list_draw_instanced"))
+		return false;
 	crgpu_command_list_end_rendering(cmd);
 	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 	return true;

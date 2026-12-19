@@ -23,9 +23,6 @@
 // Deviations (see ./README.md):
 // - One submission a frame: the original submits the shadow lists first,
 //   so the GPU starts on them while the scene lists are still recorded.
-// - The shadow pass has an empty fragment shader, where the original's
-//   shadow pipeline has none: Carrottus GPU has no pipeline without a
-//   fragment stage yet (CR_RESULT_GPU_VERTEX_AND_FRAGMENT_SHADER_REQUIRED).
 // - Each pass is its own render pass in its own list, begun with its
 //   attachments loaded (the original sets render targets in each list and
 //   clears in the first). The clears are an empty pass at the start.
@@ -50,7 +47,6 @@
 
 #include "scene_frag.shader.h"
 #include "scene_vert.shader.h"
-#include "shadow_frag.shader.h"
 #include "shadow_vert.shader.h"
 
 // The original's: three worker threads, three lights (NUM_LIGHTS in
@@ -144,7 +140,6 @@ typedef struct Multithreading {
 	crgpu_shader_module scene_vert;
 	crgpu_shader_module scene_frag;
 	crgpu_shader_module shadow_vert;
-	crgpu_shader_module shadow_frag;
 	crgpu_graphics_pipeline scene_pipeline;
 	crgpu_graphics_pipeline shadow_pipeline;
 
@@ -654,8 +649,7 @@ static bool create_pipelines(sample_app *app, Multithreading *s) {
 	s->scene_vert             = sample_create_shader_module(app, &scene_vert_shader, CRGPU_SHADER_STAGE_VERTEX, 0, 0, 0);
 	s->scene_frag             = sample_create_shader_module(app, &scene_frag_shader, CRGPU_SHADER_STAGE_FRAGMENT, 0, 0, 0);
 	s->shadow_vert            = sample_create_shader_module(app, &shadow_vert_shader, CRGPU_SHADER_STAGE_VERTEX, 0, 0, 0);
-	s->shadow_frag            = sample_create_shader_module(app, &shadow_frag_shader, CRGPU_SHADER_STAGE_FRAGMENT, 0, 0, 0);
-	if (!s->scene_vert || !s->scene_frag || !s->shadow_vert || !s->shadow_frag)
+	if (!s->scene_vert || !s->scene_frag || !s->shadow_vert)
 		return false;
 	// The original's: back faces culled with clockwise fronts (D3D12's
 	// default rasterizer state), depth tested less-or-equal and written.
@@ -686,11 +680,11 @@ static bool create_pipelines(sample_app *app, Multithreading *s) {
 	    .descriptor_set_layout_count = 2,
 	};
 	// The shadow map's: the same, depth alone, from the vertices'
-	// positions only.
+	// positions only, with no fragment stage (the original's has no pixel
+	// shader).
 	const crgpu_graphics_pipeline_desc shadow_desc = {
 	    .base                        = {CR_STRUCT_TYPE_GPU_GRAPHICS_PIPELINE_DESC, NULL},
 	    .vertex_module               = s->shadow_vert,
-	    .fragment_module             = s->shadow_frag,
 	    .vertex_attributes           = {{.location = 0, .binding = 0, .format = CRGPU_FORMAT_R32G32B32_FLOAT, .offset = 0}},
 	    .vertex_attribute_count      = 1,
 	    .vertex_bindings             = {{.binding = 0, .stride = SQUIDROOM_VERTEX_STRIDE, .per_instance = false}},
@@ -773,7 +767,8 @@ static bool record_share(Multithreading *s, Worker *w, uint32_t slot, crgpu_imag
 	crgpu_command_list_bind_graphics_descriptor_sets(shadow, s->shadow_pipeline, 0, &s->shadow_sets[slot], 1);
 	for (uint32_t j = w->index; j < SQUIDROOM_DRAW_COUNT; j += NUM_CONTEXTS) {
 		const squidroom_draw *d = &squidroom_draws[j];
-		crgpu_command_list_draw_indexed(shadow, d->index_count, d->index_start, (int32_t) d->vertex_base);
+		if (!sample_recorded(crgpu_command_list_draw_indexed(shadow, d->index_count, d->index_start, (int32_t) d->vertex_base), "crgpu_command_list_draw_indexed"))
+			return false;
 	}
 	crgpu_command_list_end_rendering(shadow);
 	crgpu_command_list_end(shadow);
@@ -795,7 +790,8 @@ static bool record_share(Multithreading *s, Worker *w, uint32_t slot, crgpu_imag
 	for (uint32_t j = w->index; j < SQUIDROOM_DRAW_COUNT; j += NUM_CONTEXTS) {
 		const squidroom_draw *d = &squidroom_draws[j];
 		crgpu_command_list_bind_graphics_descriptor_sets(scene, s->scene_pipeline, 1, &s->texture_sets[d->diffuse_texture], 1);
-		crgpu_command_list_draw_indexed(scene, d->index_count, d->index_start, (int32_t) d->vertex_base);
+		if (!sample_recorded(crgpu_command_list_draw_indexed(scene, d->index_count, d->index_start, (int32_t) d->vertex_base), "crgpu_command_list_draw_indexed"))
+			return false;
 	}
 	crgpu_command_list_end_rendering(scene);
 	crgpu_command_list_end(scene);
@@ -1117,7 +1113,6 @@ static void mt_destroy(sample_app *app, void *user) {
 	}
 	crgpu_graphics_pipeline_destroy(s->shadow_pipeline);
 	crgpu_graphics_pipeline_destroy(s->scene_pipeline);
-	crgpu_shader_module_destroy(s->shadow_frag);
 	crgpu_shader_module_destroy(s->shadow_vert);
 	crgpu_shader_module_destroy(s->scene_frag);
 	crgpu_shader_module_destroy(s->scene_vert);

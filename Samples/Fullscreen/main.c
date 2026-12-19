@@ -603,7 +603,8 @@ static bool fullscreen_render(sample_app *app, void *user, sample_frame *frame) 
 	crgpu_command_list_set_viewports(cmd, 0, 1, &scene_viewport);
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scene_scissor);
 	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->scene_vertex_binding);
-	crgpu_command_list_draw(cmd, 4, 0);
+	if (!sample_recorded(crgpu_command_list_draw(cmd, 4, 0), "crgpu_command_list_draw"))
+		return false;
 	crgpu_command_list_end_rendering(cmd);
 
 	// The post pass: the letterbox's black, then the scene's image scaled
@@ -629,7 +630,8 @@ static bool fullscreen_render(sample_app *app, void *user, sample_frame *frame) 
 	crgpu_command_list_set_viewports(cmd, 0, 1, &post_viewport);
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &post_scissor);
 	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->post_vertex_binding);
-	crgpu_command_list_draw(cmd, 4, 0);
+	if (!sample_recorded(crgpu_command_list_draw(cmd, 4, 0), "crgpu_command_list_draw"))
+		return false;
 	crgpu_command_list_end_rendering(cmd);
 	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;
 	return true;

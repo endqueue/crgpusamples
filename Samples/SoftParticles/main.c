@@ -403,7 +403,8 @@ static bool particles_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_scissor_rects(cmd, 0, 1, &scissor);
 	crgpu_command_list_bind_graphics_pipeline(cmd, s->scene_pipeline);
 	crgpu_command_list_set_vertex_buffers(cmd, 0, 1, &s->scene_binding);
-	crgpu_command_list_draw(cmd, SCENE_VERTEX_COUNT, 0);
+	if (!sample_recorded(crgpu_command_list_draw(cmd, SCENE_VERTEX_COUNT, 0), "crgpu_command_list_draw"))
+		return false;
 	crgpu_command_list_end_rendering(cmd);
 
 	// The depth read-only from here: tested against and sampled at once.
@@ -430,7 +431,8 @@ static bool particles_render(sample_app *app, void *user, sample_frame *frame) {
 	crgpu_command_list_set_vertex_buffers(cmd, 0, 2, bindings);
 	const ParticlePush push = {{(float) s->time, (float) frame->width / (float) frame->height, s->hard ? 0.0f : FADE, 0.0f}};
 	crgpu_command_list_push_graphics_constants(cmd, s->particle_pipeline, 0, sizeof(push), &push);
-	crgpu_command_list_draw_instanced(cmd, 6, PARTICLE_COUNT, 0, 0);
+	if (!sample_recorded(crgpu_command_list_draw_instanced(cmd, 6, PARTICLE_COUNT, 0, 0), "crgpu_command_list_draw_instanced"))
+		return false;
 	crgpu_command_list_end_rendering(cmd);
 
 	// Back to an attachment for the next frame's scene, the samples' reads

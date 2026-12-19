@@ -104,7 +104,8 @@ static bool record_bundle(sample_app *app, HelloBundles *s, uint32_t width, uint
 	crgpu_command_list_begin_bundle(s->bundle, &inheritance);
 	crgpu_command_list_bind_graphics_pipeline(s->bundle, s->pipeline);
 	crgpu_command_list_set_vertex_buffers(s->bundle, 0, 1, &s->vertex_binding);
-	crgpu_command_list_draw(s->bundle, 3, 0);
+	if (!sample_recorded(crgpu_command_list_draw(s->bundle, 3, 0), "crgpu_command_list_draw"))
+		return false;
 	crgpu_command_list_end(s->bundle);
 	return true;
 }

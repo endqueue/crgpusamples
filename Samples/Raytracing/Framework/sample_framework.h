@@ -398,6 +398,11 @@ uint32_t sample_frames_in_flight(const sample_app *app);
 // Whether the run is deterministic: --frames or --capture given (the fixed
 // step, no input but scripted keys).
 bool sample_is_deterministic(const sample_app *app);
+
+// A draw's or dispatch's result, which Carrottus GPU checks against what the
+// list has bound (cards S55 and S56): true when it was recorded; otherwise
+// [call] and the result printed, and false, for the sample's render to stop.
+bool sample_recorded(CR_RESULT result, const char *call);
 // Toggles borderless fullscreen (the host's; SDL's desktop mode on the
 // desktop); Alt+Enter does it, and a sample whose original takes Space
 // calls it too. In a deterministic run the host waits for the compositor to

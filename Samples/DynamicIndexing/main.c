@@ -690,7 +690,8 @@ static bool indexing_render(sample_app *app, void *user, sample_frame *frame) {
 			fprintf(stderr, "crgpu_command_list_bind_graphics_descriptor_sets_dynamic: %s\n", cr_result_str(bound));
 			return false;
 		}
-		crgpu_command_list_draw_indexed(cmd, s->index_count, 0, 0);
+		if (!sample_recorded(crgpu_command_list_draw_indexed(cmd, s->index_count, 0, 0), "crgpu_command_list_draw_indexed"))
+			return false;
 	}
 	crgpu_command_list_end_rendering(cmd);
 	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_COLOR_ATTACHMENT_OPTIMAL;

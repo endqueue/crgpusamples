@@ -13,7 +13,6 @@ crgpusamples_add_shader(Multithreading SOURCE shaders/scene_frag.slang DXIL_PROF
     DEPENDS shaders/scene_types.slang shaders/scene_common.slang)
 crgpusamples_add_shader(Multithreading SOURCE shaders/shadow_vert.slang DXIL_PROFILE vs_6_0
     DEPENDS shaders/scene_types.slang)
-crgpusamples_add_shader(Multithreading SOURCE shaders/shadow_frag.slang DXIL_PROFILE ps_6_0)
 
 # The scene, Microsoft's (43 MB; committed by the user's exception to the
 # asset limits, the run's record), copied beside the executable.
