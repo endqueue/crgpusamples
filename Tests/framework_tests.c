@@ -11,6 +11,7 @@
 //
 
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "sample_camera.h"
@@ -147,6 +148,15 @@ static void test_refusals(void) {
 	CHECK(code == SAMPLE_EXIT_FEATURE_MISSING);
 	CHECK(small[sizeof(small) - 1] == '\0' && strlen(small) == sizeof(small) - 1);
 
+	// The check, with nothing made: the same refusals, and a sample that runs.
+	reason[0] = '\0';
+	CHECK(sample_host_check(sample_entry_Fullscreen, &headless, reason, sizeof(reason)) == SAMPLE_EXIT_FEATURE_MISSING);
+	CHECK(strstr(reason, "full screen") != NULL);
+	CHECK(sample_host_check(sample_entry_EveryFeature, &headless, reason, sizeof(reason)) == SAMPLE_EXIT_FEATURE_MISSING);
+	CHECK(strstr(reason, "feature") != NULL);
+	CHECK(sample_host_check(sample_entry_HelloTriangle, &headless, reason, sizeof(reason)) == SAMPLE_EXIT_SUCCESS);
+	CHECK(reason[0] == '\0');
+
 	// A usage error is a refusal too, with its reason.
 	char *bad_argv[] = {"framework_tests", "--frames", "zero", NULL};
 	code             = sample_host_create(sample_entry_HelloTriangle, &headless, 3, bad_argv, &app, reason, sizeof(reason));
@@ -203,6 +213,144 @@ static void test_headless_run(const char *folder) {
 	sample_host_destroy(NULL);
 }
 
+// The gyro look (rule 3's extension): a host's turn about the screen's up
+// and right axes reaches the sample's mouse callback as one LOOK event of
+// those radians, and none in a deterministic run.
+static int look_events;
+static float look_yaw;
+static float look_pitch;
+
+static bool look_render(sample_app *app, void *user, sample_frame *frame) {
+	(void) app;
+	(void) user;
+	frame->back_buffer_layout = CRGPU_IMAGE_LAYOUT_UNDEFINED;
+	return true;
+}
+
+static void look_mouse(sample_app *app, void *user, const sample_pointer_event *event) {
+	(void) app;
+	(void) user;
+	if (event->type == SAMPLE_POINTER_LOOK) {
+		++look_events;
+		look_yaw += event->dx;
+		look_pitch += event->dy;
+	}
+}
+
+static bool look_parse(void *user, int argc, char **argv, int *i) {
+	(void) user;
+	if (strcmp(argv[*i], "--mode") == 0 && *i + 1 < argc) {
+		*i += 1;
+		return true;
+	}
+	return false;
+}
+
+static int sample_entry_Look(sample_entry *out) {
+	static const sample_key_binding keys[] = {
+	    {SAMPLE_KEY_SPACE, SAMPLE_MOD_NONE, "Always"},
+	    {SAMPLE_KEY_C, SAMPLE_MOD_NONE, "Spin only"},
+	};
+	static const char *const only_with[] = {NULL, "--mode spin"};
+	static const sample_desc desc = {
+	    .name               = "look",
+	    .width              = 64,
+	    .height             = 64,
+	    .resizable          = true,
+	    .back_buffer_format = CRGPU_FORMAT_B8G8R8A8_UNORM,
+	    .max_descriptors    = 16,
+	    .max_samplers       = 4,
+	    .keys               = keys,
+	    .key_count          = 2,
+	    .key_only_with      = only_with,
+	};
+	static const sample_callbacks callbacks = {.parse_argument = look_parse, .render = look_render, .mouse = look_mouse};
+	return sample_entry_set(out, &desc, &callbacks, NULL);
+}
+
+static void test_look(void) {
+	const sample_host_desc headless = {.width = 0, .height = 0};
+	char reason[SAMPLE_REASON_SIZE];
+	sample_app *app = NULL;
+	char *argv[]    = {"framework_tests", NULL};
+	CHECK(sample_host_create(sample_entry_Look, &headless, 1, argv, &app, reason, sizeof(reason)) == SAMPLE_EXIT_SUCCESS);
+	if (!app)
+		return;
+	look_events = 0;
+	look_yaw = look_pitch = 0.0f;
+	sample_host_look(app, 0.25f, -0.125f);
+	sample_host_look(app, 0.0f, 0.0f); // nothing turned: no event
+	CHECK(look_events == 1 && look_yaw == 0.25f && look_pitch == -0.125f);
+	sample_host_destroy(app);
+
+	char *frames_argv[] = {"framework_tests", "--frames", "1", NULL};
+	CHECK(sample_host_create(sample_entry_Look, &headless, 3, frames_argv, &app, reason, sizeof(reason)) == SAMPLE_EXIT_SUCCESS);
+	if (!app)
+		return;
+	look_events = 0;
+	sample_host_look(app, 0.25f, 0.25f);
+	CHECK(look_events == 0);
+	sample_host_destroy(app);
+}
+
+// A key that acts only with some of the sample's arguments (Raytracing's
+// procedural keys): active when argv holds them, in order, else not.
+static void test_key_only_with(void) {
+	const sample_host_desc headless = {.width = 0, .height = 0};
+	char reason[SAMPLE_REASON_SIZE];
+	sample_app *app       = NULL;
+	char *plain[]         = {"framework_tests", NULL};
+	char *spin[]          = {"framework_tests", "--mode", "spin", NULL};
+	char *other[]         = {"framework_tests", "--mode", "still", NULL};
+	char **runs[3]        = {plain, spin, other};
+	const int counts[3]   = {1, 3, 3};
+	const bool second[3]  = {false, true, false};
+	for (int r = 0; r < 3; ++r) {
+		CHECK(sample_host_create(sample_entry_Look, &headless, counts[r], runs[r], &app, reason, sizeof(reason)) == SAMPLE_EXIT_SUCCESS);
+		if (!app)
+			continue;
+		CHECK(sample_host_key_active(app, 0));
+		CHECK(sample_host_key_active(app, 1) == second[r]);
+		CHECK(!sample_host_key_active(app, 2)); // past the list
+		sample_host_destroy(app);
+	}
+}
+
+// argv is borrowed for sample_host_create alone: a host may free it before
+// the first frame, and the capture still goes where it named.
+static void test_argv_borrowed(const char *folder) {
+	char capture[1024];
+	snprintf(capture, sizeof(capture), "%s/argv_borrowed.png", folder);
+	remove(capture);
+	const char *words[] = {"framework_tests", "--frames", "2", "--capture", capture};
+	char *argv[5];
+	for (int i = 0; i < 5; ++i) {
+		argv[i] = (char *) malloc(strlen(words[i]) + 1);
+		strcpy(argv[i], words[i]);
+	}
+	const sample_host_desc headless = {.width = 0, .height = 0};
+	char reason[SAMPLE_REASON_SIZE];
+	sample_app *app = NULL;
+	const int code  = sample_host_create(sample_entry_HelloTriangle, &headless, 5, argv, &app, reason, sizeof(reason));
+	for (int i = 0; i < 5; ++i) {
+		memset(argv[i], 'x', strlen(argv[i]));
+		free(argv[i]);
+	}
+	CHECK(code == SAMPLE_EXIT_SUCCESS);
+	if (code != SAMPLE_EXIT_SUCCESS)
+		return;
+	CHECK(strcmp(sample_host_options(app)->capture_path, capture) == 0);
+	SAMPLE_FRAME_RESULT last = SAMPLE_FRAME_DONE;
+	for (int i = 0; i < 10 && last == SAMPLE_FRAME_DONE; ++i)
+		last = sample_host_frame(app, 0);
+	CHECK(last == SAMPLE_FRAME_FINISHED);
+	sample_host_destroy(app);
+	FILE *file = fopen(capture, "rb");
+	CHECK(file != NULL);
+	if (file)
+		fclose(file);
+}
+
 int main(int argc, char **argv) {
 	if (argc != 2) {
 		fprintf(stderr, "usage: framework_tests <scratch folder>\n");
@@ -213,6 +361,9 @@ int main(int argc, char **argv) {
 	test_binding_list();
 	test_refusals();
 	test_headless_run(argv[1]);
+	test_argv_borrowed(argv[1]);
+	test_look();
+	test_key_only_with();
 	if (failures) {
 		fprintf(stderr, "framework_tests: %d failure(s)\n", failures);
 		return 1;

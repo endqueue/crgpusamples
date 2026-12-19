@@ -18,30 +18,17 @@ if(NOT MSVC)
 endif()
 add_test(NAME framework_tests COMMAND framework_tests ${CMAKE_CURRENT_BINARY_DIR})
 
-# samples_all: every sample this build has, in one binary, each run a few
-# frames head-less (--capture-dir writes each one's last frame).
-set(declarations "")
-set(rows "")
-foreach(sample IN LISTS entries)
-    string(APPEND declarations "int sample_entry_${sample}(sample_entry *out);\n")
-    string(APPEND rows "    {\"${sample}\", sample_entry_${sample}, \"$<TARGET_FILE_DIR:${sample}>/\"},\n")
-endforeach()
-file(GENERATE OUTPUT ${CMAKE_CURRENT_BINARY_DIR}/samples_all_list_$<CONFIG>.c CONTENT
-"// Written at configure time by Tests/CMakeLists.txt: not by hand.
-#include \"samples_all.h\"
-
-${declarations}
-const samples_all_sample samples_all_list[] = {
-${rows}};
-const unsigned samples_all_count = sizeof(samples_all_list) / sizeof(samples_all_list[0]);
-")
+# samples_all: every sample this build has, in one binary, each variant run
+# a few frames head-less (--capture-dir writes each one's last frame).
+include(${CRGPUSAMPLES_ROOT}/cmake/crgpusamples_list.cmake)
+crgpusamples_write_list(${CMAKE_CURRENT_BINARY_DIR}/samples_list_$<CONFIG>.c ON)
 set(objects "")
 foreach(sample IN LISTS entries)
     list(APPEND objects $<TARGET_OBJECTS:${sample}_entry>)
 endforeach()
-add_executable(samples_all samples_all.c ${CMAKE_CURRENT_BINARY_DIR}/samples_all_list_$<CONFIG>.c ${objects})
+add_executable(samples_all samples_all.c ${CMAKE_CURRENT_BINARY_DIR}/samples_list_$<CONFIG>.c ${objects})
 set_target_properties(samples_all PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
-target_include_directories(samples_all PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
+target_include_directories(samples_all PRIVATE ${CRGPUSAMPLES_ROOT}/apple/CSamples)
 target_link_libraries(samples_all PRIVATE crgpusamples_framework)
 if(NOT MSVC)
     target_compile_options(samples_all PRIVATE -Wall -Wextra -Wpedantic)

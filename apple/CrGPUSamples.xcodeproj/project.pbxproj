@@ -1,0 +1,256 @@
+// !$*UTF8*$!
+{
+	archiveVersion = 1;
+	classes = {
+	};
+	objectVersion = 77;
+	objects = {
+		C5A00000000000000000000C /* CrGPUSamplesApp.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = CrGPUSamplesApp.swift; sourceTree = "<group>"; };
+		C5A00000000000000000000D /* SampleHost.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleHost.swift; sourceTree = "<group>"; };
+		C5A00000000000000000000E /* SampleSurfaceView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleSurfaceView.swift; sourceTree = "<group>"; };
+		C5A00000000000000000000F /* SampleView.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleView.swift; sourceTree = "<group>"; };
+		C5A000000000000000000010 /* SampleCaptureTests.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SampleCaptureTests.swift; sourceTree = "<group>"; };
+		C5A000000000000000000011 /* CSamples.xcframework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.xcframework; name = CSamples.xcframework; path = "../build-apple/CSamples.xcframework"; sourceTree = SOURCE_ROOT; };
+		C5A000000000000000000012 /* SampleData */ = {isa = PBXFileReference; lastKnownFileType = folder; name = SampleData; path = "../build-apple/SampleData"; sourceTree = SOURCE_ROOT; };
+		C5A000000000000000000013 /* expected */ = {isa = PBXFileReference; lastKnownFileType = folder; name = expected; path = "../build-apple/expected"; sourceTree = SOURCE_ROOT; };
+		C5A000000000000000000014 /* Signing.xcconfig */ = {isa = PBXFileReference; lastKnownFileType = text.xcconfig; path = Signing.xcconfig; sourceTree = "<group>"; };
+		C5A000000000000000000015 /* Metal.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Metal.framework; path = System/Library/Frameworks/Metal.framework; sourceTree = SDKROOT; };
+		C5A000000000000000000016 /* QuartzCore.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = QuartzCore.framework; path = System/Library/Frameworks/QuartzCore.framework; sourceTree = SDKROOT; };
+		C5A000000000000000000017 /* CoreMotion.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreMotion.framework; path = System/Library/Frameworks/CoreMotion.framework; sourceTree = SDKROOT; };
+		C5A000000000000000000018 /* GameController.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = GameController.framework; path = System/Library/Frameworks/GameController.framework; sourceTree = SDKROOT; };
+		C5A000000000000000000019 /* CoreHaptics.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = CoreHaptics.framework; path = System/Library/Frameworks/CoreHaptics.framework; sourceTree = SDKROOT; };
+		C5A00000000000000000001A /* AVFAudio.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AVFAudio.framework; path = System/Library/Frameworks/AVFAudio.framework; sourceTree = SDKROOT; };
+		C5A00000000000000000001B /* AudioToolbox.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = AudioToolbox.framework; path = System/Library/Frameworks/AudioToolbox.framework; sourceTree = SDKROOT; };
+		C5A00000000000000000001C /* Security.framework */ = {isa = PBXFileReference; lastKnownFileType = wrapper.framework; name = Security.framework; path = System/Library/Frameworks/Security.framework; sourceTree = SDKROOT; };
+		C5A00000000000000000000A /* CrGPUSamples.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = CrGPUSamples.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		C5A00000000000000000000B /* CrGPUSamplesTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = CrGPUSamplesTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
+		C5A00000000000000000001D /* CrGPUSamplesApp.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5A00000000000000000000C; };
+		C5A00000000000000000001E /* SampleHost.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5A00000000000000000000D; };
+		C5A00000000000000000001F /* SampleSurfaceView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5A00000000000000000000E; };
+		C5A000000000000000000020 /* SampleView.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5A00000000000000000000F; };
+		C5A000000000000000000021 /* SampleCaptureTests.swift in Sources */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000010; };
+		C5A000000000000000000022 /* CSamples.xcframework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000011; };
+		C5A000000000000000000023 /* SampleData in Resources */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000012; };
+		C5A000000000000000000024 /* expected in Resources */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000013; };
+		C5A000000000000000000025 /* Metal.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000015; };
+		C5A000000000000000000026 /* QuartzCore.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000016; };
+		C5A000000000000000000027 /* CoreMotion.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000017; };
+		C5A000000000000000000028 /* GameController.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000018; };
+		C5A000000000000000000029 /* CoreHaptics.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5A000000000000000000019; };
+		C5A00000000000000000002A /* AVFAudio.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5A00000000000000000001A; };
+		C5A00000000000000000002B /* AudioToolbox.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5A00000000000000000001B; };
+		C5A00000000000000000002C /* Security.framework in Frameworks */ = {isa = PBXBuildFile; fileRef = C5A00000000000000000001C; };
+		C5A000000000000000000002 = {isa = PBXGroup; children = (
+				C5A000000000000000000004,
+				C5A000000000000000000005,
+				C5A000000000000000000014,
+				C5A000000000000000000012,
+				C5A000000000000000000013,
+				C5A000000000000000000006,
+				C5A000000000000000000003,
+			); sourceTree = "<group>"; };
+		C5A000000000000000000004 /* CrGPUSamples */ = {isa = PBXGroup; children = (
+				C5A00000000000000000000C,
+				C5A00000000000000000000D,
+				C5A00000000000000000000E,
+				C5A00000000000000000000F,
+			); path = CrGPUSamples; sourceTree = "<group>"; };
+		C5A000000000000000000005 /* CrGPUSamplesTests */ = {isa = PBXGroup; children = (
+				C5A000000000000000000010,
+			); path = CrGPUSamplesTests; sourceTree = "<group>"; };
+		C5A000000000000000000006 /* Frameworks */ = {isa = PBXGroup; children = (
+				C5A000000000000000000011,
+				C5A000000000000000000015,
+				C5A000000000000000000016,
+				C5A000000000000000000017,
+				C5A000000000000000000018,
+				C5A000000000000000000019,
+				C5A00000000000000000001A,
+				C5A00000000000000000001B,
+				C5A00000000000000000001C,
+			); name = Frameworks; sourceTree = "<group>"; };
+		C5A000000000000000000003 /* Products */ = {isa = PBXGroup; children = (
+				C5A00000000000000000000A,
+				C5A00000000000000000000B,
+			); name = Products; sourceTree = "<group>"; };
+		C5A00000000000000000002D /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
+				C5A00000000000000000001D,
+				C5A00000000000000000001E,
+				C5A00000000000000000001F,
+				C5A000000000000000000020,
+			); runOnlyForDeploymentPostprocessing = 0; };
+		C5A00000000000000000002E /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (
+				C5A000000000000000000022,
+				C5A000000000000000000025,
+				C5A000000000000000000026,
+				C5A000000000000000000027,
+				C5A000000000000000000028,
+				C5A000000000000000000029,
+				C5A00000000000000000002A,
+				C5A00000000000000000002B,
+				C5A00000000000000000002C,
+			); runOnlyForDeploymentPostprocessing = 0; };
+		C5A00000000000000000002F /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
+				C5A000000000000000000023,
+			); runOnlyForDeploymentPostprocessing = 0; };
+		C5A000000000000000000030 /* Sources */ = {isa = PBXSourcesBuildPhase; buildActionMask = 2147483647; files = (
+				C5A000000000000000000021,
+			); runOnlyForDeploymentPostprocessing = 0; };
+		C5A000000000000000000031 /* Frameworks */ = {isa = PBXFrameworksBuildPhase; buildActionMask = 2147483647; files = (
+			); runOnlyForDeploymentPostprocessing = 0; };
+		C5A000000000000000000032 /* Resources */ = {isa = PBXResourcesBuildPhase; buildActionMask = 2147483647; files = (
+				C5A000000000000000000024,
+			); runOnlyForDeploymentPostprocessing = 0; };
+		C5A000000000000000000033 /* make-xcframework.sh */ = {isa = PBXShellScriptBuildPhase; alwaysOutOfDate = 1; buildActionMask = 2147483647; files = (
+			); inputPaths = (
+			); name = "carrottus, the framework and the samples (make-xcframework.sh)"; outputPaths = (
+			); runOnlyForDeploymentPostprocessing = 0; shellPath = /bin/bash; shellScript = "set -e\ncase \"$PLATFORM_NAME\" in\n  iphonesimulator) slice=iossimulator ;;\n  *) slice=ios ;;\nesac\n\"$SRCROOT/make-xcframework.sh\" \"$slice\"\n"; };
+		C5A000000000000000000035 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = C5A000000000000000000001; proxyType = 1; remoteGlobalIDString = C5A000000000000000000009; remoteInfo = CSamples; };
+		C5A000000000000000000034 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = C5A000000000000000000009; targetProxy = C5A000000000000000000035; };
+		C5A000000000000000000037 /* PBXContainerItemProxy */ = {isa = PBXContainerItemProxy; containerPortal = C5A000000000000000000001; proxyType = 1; remoteGlobalIDString = C5A000000000000000000007; remoteInfo = CrGPUSamples; };
+		C5A000000000000000000036 /* PBXTargetDependency */ = {isa = PBXTargetDependency; target = C5A000000000000000000007; targetProxy = C5A000000000000000000037; };
+		C5A000000000000000000039 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				DEBUG_INFORMATION_FORMAT = dwarf;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				ENABLE_TESTABILITY = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				ONLY_ACTIVE_ARCH = YES;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = singlefile;
+				SWIFT_OPTIMIZATION_LEVEL = "-Onone";
+			}; name = Debug; };
+		C5A00000000000000000003A /* Release */ = {isa = XCBuildConfiguration; buildSettings = {
+				ALWAYS_SEARCH_USER_PATHS = NO;
+				CLANG_ENABLE_MODULES = YES;
+				ENABLE_STRICT_OBJC_MSGSEND = YES;
+				GCC_C_LANGUAGE_STANDARD = gnu17;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				SDKROOT = iphoneos;
+				SWIFT_COMPILATION_MODE = wholemodule;
+			}; name = Release; };
+		C5A000000000000000000038 /* XCConfigurationList */ = {isa = XCConfigurationList; buildConfigurations = (
+				C5A000000000000000000039,
+				C5A00000000000000000003A,
+			); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C5A00000000000000000003C /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = C5A000000000000000000014; buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "CrGPU Samples";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1;
+				OTHER_SWIFT_FLAGS = "-Xcc -DCRGPU_COMPILE_METAL_API=1";
+				PRODUCT_BUNDLE_IDENTIFIER = com.endqueue.crgpusamples;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			}; name = Debug; };
+		C5A00000000000000000003D /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = C5A000000000000000000014; buildSettings = {
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				INFOPLIST_KEY_CFBundleDisplayName = "CrGPU Samples";
+				INFOPLIST_KEY_UIApplicationSceneManifest_Generation = YES;
+				INFOPLIST_KEY_UILaunchScreen_Generation = YES;
+				INFOPLIST_KEY_UISupportedInterfaceOrientations = "UIInterfaceOrientationPortrait UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				INFOPLIST_KEY_UISupportedInterfaceOrientations_iPad = "UIInterfaceOrientationPortrait UIInterfaceOrientationPortraitUpsideDown UIInterfaceOrientationLandscapeLeft UIInterfaceOrientationLandscapeRight";
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				LD_RUNPATH_SEARCH_PATHS = "$(inherited) @executable_path/Frameworks";
+				MARKETING_VERSION = 0.1;
+				OTHER_SWIFT_FLAGS = "-Xcc -DCRGPU_COMPILE_METAL_API=1";
+				PRODUCT_BUNDLE_IDENTIFIER = com.endqueue.crgpusamples;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+			}; name = Release; };
+		C5A00000000000000000003B /* XCConfigurationList */ = {isa = XCConfigurationList; buildConfigurations = (
+				C5A00000000000000000003C,
+				C5A00000000000000000003D,
+			); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C5A00000000000000000003F /* Debug */ = {isa = XCBuildConfiguration; baseConfigurationReference = C5A000000000000000000014; buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				MARKETING_VERSION = 0.1;
+				OTHER_SWIFT_FLAGS = "-Xcc -DCRGPU_COMPILE_METAL_API=1";
+				PRODUCT_BUNDLE_IDENTIFIER = com.endqueue.crgpusamples.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/CrGPUSamples.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/CrGPUSamples";
+			}; name = Debug; };
+		C5A000000000000000000040 /* Release */ = {isa = XCBuildConfiguration; baseConfigurationReference = C5A000000000000000000014; buildSettings = {
+				BUNDLE_LOADER = "$(TEST_HOST)";
+				CODE_SIGN_STYLE = Automatic;
+				CURRENT_PROJECT_VERSION = 1;
+				GENERATE_INFOPLIST_FILE = YES;
+				IPHONEOS_DEPLOYMENT_TARGET = 26.5;
+				MARKETING_VERSION = 0.1;
+				OTHER_SWIFT_FLAGS = "-Xcc -DCRGPU_COMPILE_METAL_API=1";
+				PRODUCT_BUNDLE_IDENTIFIER = com.endqueue.crgpusamples.tests;
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+				SWIFT_VERSION = 5.0;
+				TARGETED_DEVICE_FAMILY = "1,2";
+				TEST_HOST = "$(BUILT_PRODUCTS_DIR)/CrGPUSamples.app/$(BUNDLE_EXECUTABLE_FOLDER_PATH)/CrGPUSamples";
+			}; name = Release; };
+		C5A00000000000000000003E /* XCConfigurationList */ = {isa = XCConfigurationList; buildConfigurations = (
+				C5A00000000000000000003F,
+				C5A000000000000000000040,
+			); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C5A000000000000000000042 /* Debug */ = {isa = XCBuildConfiguration; buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+			}; name = Debug; };
+		C5A000000000000000000043 /* Release */ = {isa = XCBuildConfiguration; buildSettings = {
+				PRODUCT_NAME = "$(TARGET_NAME)";
+				SDKROOT = iphoneos;
+			}; name = Release; };
+		C5A000000000000000000041 /* XCConfigurationList */ = {isa = XCConfigurationList; buildConfigurations = (
+				C5A000000000000000000042,
+				C5A000000000000000000043,
+			); defaultConfigurationIsVisible = 0; defaultConfigurationName = Release; };
+		C5A000000000000000000009 /* CSamples */ = {isa = PBXAggregateTarget; buildConfigurationList = C5A000000000000000000041; buildPhases = (
+				C5A000000000000000000033,
+			); dependencies = (
+			); name = CSamples; productName = CSamples; };
+		C5A000000000000000000007 /* CrGPUSamples */ = {isa = PBXNativeTarget; buildConfigurationList = C5A00000000000000000003B; buildPhases = (
+				C5A00000000000000000002D,
+				C5A00000000000000000002E,
+				C5A00000000000000000002F,
+			); buildRules = (
+			); dependencies = (
+				C5A000000000000000000034,
+			); name = CrGPUSamples; productName = CrGPUSamples; productReference = C5A00000000000000000000A; productType = "com.apple.product-type.application"; };
+		C5A000000000000000000008 /* CrGPUSamplesTests */ = {isa = PBXNativeTarget; buildConfigurationList = C5A00000000000000000003E; buildPhases = (
+				C5A000000000000000000030,
+				C5A000000000000000000031,
+				C5A000000000000000000032,
+			); buildRules = (
+			); dependencies = (
+				C5A000000000000000000036,
+			); name = CrGPUSamplesTests; productName = CrGPUSamplesTests; productReference = C5A00000000000000000000B; productType = "com.apple.product-type.bundle.unit-test"; };
+		C5A000000000000000000001 /* Project object */ = {isa = PBXProject; attributes = {BuildIndependentTargetsInParallel = 1; LastSwiftUpdateCheck = 2700; LastUpgradeCheck = 2700; TargetAttributes = {C5A000000000000000000008 = {TestTargetID = C5A000000000000000000007; }; }; }; buildConfigurationList = C5A000000000000000000038; compatibilityVersion = "Xcode 15.0"; developmentRegion = en; hasScannedForEncodings = 0; knownRegions = (
+				en,
+				Base,
+			); mainGroup = C5A000000000000000000002; productRefGroup = C5A000000000000000000003; projectDirPath = ""; projectRoot = ""; targets = (
+				C5A000000000000000000007,
+				C5A000000000000000000008,
+				C5A000000000000000000009,
+			); };
+	};
+	rootObject = C5A000000000000000000001 /* Project object */;
+}

@@ -1,0 +1,7 @@
+// The signing team, kept out of the project file: Local.xcconfig beside this
+// file, ignored by git, one line:
+//
+//   DEVELOPMENT_TEAM = <the team id Xcode signs with>
+//
+// Without it the app builds for the simulator only.
+#include? "Local.xcconfig"

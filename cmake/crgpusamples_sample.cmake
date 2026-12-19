@@ -40,6 +40,18 @@ endfunction()
 # framework's core built once: crgpusamples_framework, card S122). Its
 # name joins the global property CRGPUSAMPLES_ENTRIES.
 function(crgpusamples_add_sample target)
+    # On iOS and iPadOS a sample is its entry alone, a static library the
+    # app links (SAMPLES_TODO.md M7b): no executable, no SDL.
+    if(IOS)
+        add_library(${target} STATIC ${ARGN})
+        set_target_properties(${target} PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)
+        target_compile_definitions(${target} PRIVATE SAMPLE_NO_MAIN)
+        target_include_directories(${target} PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/Framework)
+        target_link_libraries(${target} PRIVATE carrottus)
+        target_compile_options(${target} PRIVATE -Wall -Wextra -Wpedantic)
+        set_property(GLOBAL APPEND PROPERTY CRGPUSAMPLES_ENTRIES ${target})
+        return()
+    endif()
     file(GLOB framework_sources CONFIGURE_DEPENDS ${CMAKE_CURRENT_SOURCE_DIR}/Framework/*.c)
     add_executable(${target} ${ARGN} ${framework_sources})
     set_target_properties(${target} PROPERTIES C_STANDARD 17 C_STANDARD_REQUIRED ON C_EXTENSIONS OFF)

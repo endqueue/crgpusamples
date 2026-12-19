@@ -118,9 +118,11 @@ reason the host can show. `./check_framework.sh` also fails a `main.c`
 that names its host (`TARGET_OS`, UIKit, CoreMotion, SDL, a touch or gyro
 symbol: M7's rule 1).
 
-Not in Microsoft's (M7's rule 3): `sample_host_attitude` turns a host's
-device attitude into look deltas for the camera (`SAMPLE_POINTER_LOOK`),
-off unless the host sends it and never in a `--frames` run.
+Not in Microsoft's (M7's rule 3): `sample_host_look` takes a host's gyro
+as turns about the screen's own up and right axes (the host knows how the
+screen is held) and hands them to the camera as look deltas
+(`SAMPLE_POINTER_LOOK`); off unless the host sends them, never in a
+`--frames` run.
 
 **Every sample in one binary.** Each sample's `main.c` is also built as an
 object library with `SAMPLE_NO_MAIN` (`<Sample>_entry`), and the
@@ -130,6 +132,32 @@ all and runs each a few frames head-less through the host's calls
 host's calls, a key list read back, the refusals and the input types.
 Both run under `ctest -C Debug`. Built on the Mac (Metal) 2026-12-18; on
 Vulkan and D3D12 not verified yet.
+
+**On iPhone and iPad** (`apple/`, `SAMPLES_TODO.md` M7b). One universal
+app holds every sample: a sidebar on iPad, a list on iPhone; each sample
+with play, stop and restart, its variants, a row of its own keys, the
+touch camera where the original has a camera (one finger looks, two move:
+SimpleCamera's drag and WASD) and a gyro look (not in Microsoft's, off by
+default). A sample that can't run is greyed with its reason (Fullscreen
+always: no window goes full screen there). Swift calls the framework's
+host calls only, never Carrottus, and hands the view's `CAMetalLayer`
+over as the window handle. On iOS and iPadOS each sample builds as a
+static library of its entry (`ios-metal`, `iossimulator-metal`), and
+`apple/make-xcframework.sh` merges them with the framework's core and
+carrottus into `build-apple/CSamples.xcframework`, which the Xcode
+project's CSamples target builds for the slice it needs. Build and run
+it from `apple/CrGPUSamples.xcodeproj` (a device needs your team in
+`apple/Local.xcconfig`, see `apple/Signing.xcconfig`). Its test target
+runs every variant head-less for 300 frames and compares the capture with
+the reference, or with the Mac's capture where the Mac's already differs
+from it: run `apple/make-test-expected.sh` first.
+
+Carrottus' Metal backend lists only Metal 3 GPUs, and the iOS simulator's
+GPU isn't one: in the simulator the app runs and every sample shows as
+unavailable. Run on a device. On an iPhone 18 Pro (2026-12-18) 19 of the
+20 variants match, Raytracing's `procedural` differing along its floor's
+lines; on an iPad Pro (M4) 18, Multithreading's two differing in a few
+isolated pixels (card S123 for both).
 
 **Shaders.** Carrottus GPU compiles no shader: a module takes code in the
 format its adapter reports, SPIR-V on Vulkan, DXIL on D3D12, a `.metallib`

@@ -152,8 +152,8 @@ enum {
 	SAMPLE_POINTER_UP   = 2, // a button went up at (x, y)
 	SAMPLE_POINTER_MOVE = 3, // moved to (x, y), by (dx, dy)
 	// Not in Microsoft's (SAMPLES_TODO.md M7, rule 3): the camera turned by
-	// (dx, dy) radians of yaw and pitch, from the host's attitude
-	// (sample_host_attitude). Never sent in a deterministic run.
+	// (dx, dy) radians of yaw and pitch, from the host's gyro
+	// (sample_host_look). Never sent in a deterministic run.
 	SAMPLE_POINTER_LOOK = 4,
 };
 
@@ -300,6 +300,13 @@ typedef struct sample_desc {
 	// borrowed for the sample's life. None: NULL and 0.
 	const sample_key_binding *keys;
 	uint32_t key_count;
+	// Where a key acts only with some of the sample's arguments (a mode
+	// whose original reads it, as Raytracing's procedural keys): beside
+	// `keys`, key_count entries, each the arguments it acts with,
+	// space-separated and in order ("--mode procedural"), or NULL for
+	// always. NULL: every key always. A host shows a key only where
+	// sample_host_key_active says so.
+	const char *const *key_only_with;
 	// What the sample needs of its host (SAMPLE_HOST_NEEDS_*).
 	SAMPLE_HOST_NEEDS needs;
 } sample_desc;
@@ -524,11 +531,24 @@ typedef struct sample_options {
 } sample_options;
 
 // Calls the entry and parses argv as sample_host_create does, into
-// *out_options, for a host that needs them before it makes its window. The
+// *out_options, for a host that needs them before it makes its window. Its
+// paths point into argv, valid while argv is. The
 // same returns and reason as sample_host_create's for the arguments.
 int sample_host_parse(sample_entry_fn entry, int argc, char **argv, sample_options *out_options, char *reason, size_t reason_size);
 
-// Creates the sample on the host: calls the entry, parses argv (argv[0]
+// Whether the sample can run on the host, without making it: calls the
+// entry, checks what the sample needs of the host (desc->needs) and, on an
+// instance made and destroyed here, whether an adapter has every feature
+// it needs (and presents, where the host gives a surface). No device is
+// made. SAMPLE_EXIT_SUCCESS, or SAMPLE_EXIT_FEATURE_MISSING (or another
+// SAMPLE_EXIT_*) with the reason written as sample_host_create writes it.
+// For a host's list of samples (shown unavailable with the reason,
+// SAMPLES_TODO.md M7, rule 5). Never while that sample is alive: the entry
+// sets its state to its start.
+int sample_host_check(sample_entry_fn entry, const sample_host_desc *host, char *reason, size_t reason_size);
+
+// Creates the sample on the host: argv is borrowed for the call alone (what
+// is kept of it is copied). Calls the entry, parses argv (argv[0]
 // the program's name, the framework's arguments then the sample's), checks
 // the host and the adapters for what the sample needs, makes the instance,
 // the device, the surface and the swap chain (or the head-less image), and
@@ -574,14 +594,20 @@ void sample_host_resize(sample_app *app, uint32_t width, uint32_t height);
 void sample_host_key(sample_app *app, const sample_key_event *event);
 // A pointer event, for the sample (ignored in a deterministic run).
 void sample_host_pointer(sample_app *app, const sample_pointer_event *event);
-// Not in Microsoft's (SAMPLES_TODO.md M7, rule 3): the device's attitude, a
-// unit quaternion (x, y, z, w), sent where the host has turned the gyro
-// look on. Its change since the last is sent to the sample as a
-// SAMPLE_POINTER_LOOK event; the first only sets where it starts. Ignored
-// in a deterministic run.
-void sample_host_attitude(sample_app *app, const float quaternion[4]);
+// Not in Microsoft's (SAMPLES_TODO.md M7, rule 3): the gyro look. The host
+// turns its device's rotation into turns about the screen's own axes, as
+// only it knows how the screen is held: `yaw` radians about the screen's up
+// axis (positive turns the view left) and `pitch` about its right axis
+// (positive turns it up), since the last call. Sent to the sample as one
+// SAMPLE_POINTER_LOOK event; nothing when both are 0, and nothing in a
+// deterministic run.
+void sample_host_look(sample_app *app, float yaw, float pitch);
 // The parsed arguments.
 const sample_options *sample_host_options(const sample_app *app);
+// Whether the desc's key at `index` acts in this run: its key_only_with words
+// are in argv, in order (as sample_host_create was given it), or it has
+// none. False past the desc's key list.
+bool sample_host_key_active(const sample_app *app, uint32_t index);
 // The sample's desc, for the host to show (its name, its keys).
 const sample_desc *sample_host_sample_desc(const sample_app *app);
 // Waits for the GPU, calls the sample's destroy and destroys everything;

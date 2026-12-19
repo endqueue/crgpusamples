@@ -46,7 +46,10 @@ if(WIN32)
         set(SDL3_DIR "${CMAKE_CURRENT_SOURCE_DIR}/../SDL3-3.4.8/cmake")
     endif()
 endif()
-find_package(SDL3 REQUIRED)
+# Not on iOS and iPadOS: the app is the samples' host there, with no SDL.
+if(NOT IOS)
+    find_package(SDL3 REQUIRED)
+endif()
 
 # The samples' shaders (crgpusamples_add_shader), over carrottus's shader
 # step, which carrottus's build names. After carrottus.
@@ -59,7 +62,9 @@ crgpusamples_check_framework()
 
 # The tools run_all.sh uses: imgcmp compares captures, crgpu_adapters lists
 # what each adapter has.
-add_subdirectory(Tools)
+if(NOT IOS)
+    add_subdirectory(Tools)
+endif()
 
 add_subdirectory(Samples/HelloTriangle)
 add_subdirectory(Samples/HelloConstBuffers)
@@ -139,4 +144,9 @@ add_subdirectory(Samples/Multisample)
 # the framework's own tests. After every sample.
 enable_testing()
 crgpusamples_add_framework()
-add_subdirectory(Tests)
+if(IOS)
+    # The app's library (apple/): every sample's entry and their list.
+    add_subdirectory(apple)
+else()
+    add_subdirectory(Tests)
+endif()

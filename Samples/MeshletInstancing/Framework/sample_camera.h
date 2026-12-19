@@ -3,7 +3,7 @@
 // keys turn it, and so does the mouse dragged with its left button held. In
 // the framework's input types (sample_framework.h): a host without keys
 // sends the same keys for its moves (SAMPLES_TODO.md M7, rule 2), and a
-// host's attitude arrives as a look delta (SAMPLE_POINTER_LOOK, rule 3's
+// host's gyro arrives as a look delta (SAMPLE_POINTER_LOOK, rule 3's
 // extension, not in Microsoft's).
 // Right-handed, looking down -Z when its yaw is pi, matrices column major
 // (element [column * 4 + row]) as the samples' shaders read them with

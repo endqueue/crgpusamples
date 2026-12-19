@@ -1,0 +1,4 @@
+module CSamples {
+    header "samples_list.h"
+    export *
+}

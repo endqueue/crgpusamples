@@ -385,7 +385,7 @@ builds, by the user's choice of 2026-12-18: an exception to X64).*
 (`prompts/crgpusamples_02_record.md`; shapes in `claude_made_decisions.md`):
 `SAMPLE_ENTRY` and `sample_entry_set`, the host's calls
 (`sample_host_parse`, `_create`, `_frame`, `_resize`, `_key`, `_pointer`,
-`_attitude`, `_destroy`; a head-less host draws into the framework's own
+`_look`, `_destroy`; a head-less host draws into the framework's own
 image), `sample_main()` the SDL host (`Framework/sample_sdl.c`),
 `SAMPLE_KEY_*` (Win32's virtual keys) and pointer events, the key lists,
 `sample_camera_look()` and LOOK events, refusals with a reason
@@ -406,10 +406,32 @@ samples' framework only, never `crgpu_*`; it makes the `CAMetalLayer` and
 hands it over. One sample alive at a time, each with its own device.
 Gyro through CoreMotion in the app, passed as an attitude.
 
+*Built 2026-12-18 on the Mac and an iPhone 18 Pro (A20 Pro GPU)*
+(`prompts/crgpusamples_02_record.md`, 02b): `apple/` (the universal app,
+its test target, `make-xcframework.sh`, `make-test-expected.sh`), each
+sample a static library of its entry on iOS, one generated list for the
+app and `samples_all` (`cmake/crgpusamples_list.cmake`, with each
+sample's variants), and `sample_host_check()`. The simulator can run no
+sample (its GPU isn't Metal 3): the app runs there with every sample
+unavailable and its reason. On the iPhone 18 Pro 19 of 20 variants match
+(11 their RADV reference, 8 the Mac's capture where the Mac's already
+differs from it); Raytracing `procedural` doesn't (card S123); Fullscreen
+unavailable, as rule 5 has it. The app's play, stop, restart, key row and
+touch camera on a device: tried by hand, good after the fixes below. No
+`main.c` changed. On an iPad Pro 13-inch (M4) 18 of 20: Multithreading's
+two variants miss in a few isolated pixels (card S123, widened). The gyro look, tried on the
+iPhone, was wrong (the attitude's Euler angles in the wrong frame): now
+`sample_host_look`, the host's rotation rate about the screen's own axes. Raytracing's keys, the
+procedural original's alone, showed in every mode: now `key_only_with`
+in the desc and `sample_host_key_active()` (Raytracing's `main.c` +3
+lines, the user's exception to "no `main.c` change").
+
 *Found while planning:* `crgpu_surface_create()`'s documentation names
 `CAMetalLayer*` under macOS only, though carrottus has `ios-metal`
 presets. M7b finds whether iOS works and is just undocumented, or is a
-gap (a card, tier 1 if the header changes).
+gap (a card, tier 1 if the header changes). *Answered 2026-12-18: it works (HelloTriangle on a
+`CAMetalLayer` on the iPhone 18 Pro, matching its reference); the doc
+line is card S124.*
 
 ## Decided 2026-11-30 with the user (cards S80 to S83)
 

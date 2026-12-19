@@ -1541,6 +1541,8 @@ SAMPLE_ENTRY(Raytracing) {
 	    {SAMPLE_KEY_G, SAMPLE_MOD_NONE, "Geometry moving or still"},
 	    {SAMPLE_KEY_L, SAMPLE_MOD_NONE, "Light moving or still"},
 	};
+	// The procedural original's keys alone: the others read none.
+	static const char *const key_only_with[] = {"--mode procedural", "--mode procedural", "--mode procedural"};
 	static const sample_desc desc = {
 	    .name               = "Carrottus GPU Raytracing",
 	    .width              = 1280,
@@ -1555,6 +1557,7 @@ SAMPLE_ENTRY(Raytracing) {
 	    .usage           = "  --mode hello|lighting|procedural  which of the originals (default hello)\n",
 	    .keys            = keys,
 	    .key_count       = (uint32_t) (sizeof(keys) / sizeof(keys[0])),
+	    .key_only_with   = key_only_with,
 	};
 	static const sample_callbacks callbacks = {
 	    .parse_argument = rt_parse_argument,

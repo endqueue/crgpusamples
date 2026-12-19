@@ -4,3 +4,5 @@
 /cmake-build-*/
 /.claude/worktrees/
 .DS_Store
+/apple/Local.xcconfig
+xcuserdata/

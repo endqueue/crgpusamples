@@ -140,6 +140,40 @@
         "windows-vulkan"
       ],
       "binaryDir": "${sourceDir}/build-windows-vulkan-asan"
+    },
+    {
+      "name": "ios-metal",
+      "displayName": "CrGPU Samples iOS Metal (iPhone and iPad devices)",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build-ios-metal",
+      "cacheVariables": {
+        "GRAPHICS_BACKEND": "Metal",
+        "CMAKE_SYSTEM_NAME": "iOS",
+        "CMAKE_OSX_SYSROOT": "iphoneos",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "26.5",
+        "CMAKE_FIND_ROOT_PATH_MODE_PROGRAM": "NEVER",
+        "CMAKE_MACOSX_BUNDLE": "OFF",
+        "CARROTTUS_BUILD_TESTS": "OFF",
+        "CMAKE_CONFIGURATION_TYPES": "Debug;Release;RelWithDebInfo"
+      }
+    },
+    {
+      "name": "iossimulator-metal",
+      "displayName": "CrGPU Samples iOS Metal (simulator)",
+      "generator": "Ninja Multi-Config",
+      "binaryDir": "${sourceDir}/build-iossimulator-metal",
+      "cacheVariables": {
+        "GRAPHICS_BACKEND": "Metal",
+        "CMAKE_SYSTEM_NAME": "iOS",
+        "CMAKE_OSX_SYSROOT": "iphonesimulator",
+        "CMAKE_OSX_ARCHITECTURES": "arm64",
+        "CMAKE_OSX_DEPLOYMENT_TARGET": "26.5",
+        "CMAKE_FIND_ROOT_PATH_MODE_PROGRAM": "NEVER",
+        "CMAKE_MACOSX_BUNDLE": "OFF",
+        "CARROTTUS_BUILD_TESTS": "OFF",
+        "CMAKE_CONFIGURATION_TYPES": "Debug;Release;RelWithDebInfo"
+      }
     }
   ],
   "buildPresets": [
@@ -250,6 +284,36 @@
       "displayName": "CrGPU Samples Windows Vulkan ASan (Debug)",
       "configurePreset": "windows-vulkan-asan",
       "configuration": "Debug"
+    },
+    {
+      "name": "ios-metal-debug",
+      "configurePreset": "ios-metal",
+      "configuration": "Debug"
+    },
+    {
+      "name": "ios-metal-release",
+      "configurePreset": "ios-metal",
+      "configuration": "Release"
+    },
+    {
+      "name": "ios-metal-relwithdebinfo",
+      "configurePreset": "ios-metal",
+      "configuration": "RelWithDebInfo"
+    },
+    {
+      "name": "iossimulator-metal-debug",
+      "configurePreset": "iossimulator-metal",
+      "configuration": "Debug"
+    },
+    {
+      "name": "iossimulator-metal-release",
+      "configurePreset": "iossimulator-metal",
+      "configuration": "Release"
+    },
+    {
+      "name": "iossimulator-metal-relwithdebinfo",
+      "configurePreset": "iossimulator-metal",
+      "configuration": "RelWithDebInfo"
     }
   ]
 }

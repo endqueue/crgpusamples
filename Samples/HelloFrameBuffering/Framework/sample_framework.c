@@ -7,7 +7,6 @@
 #include "sample_framework.h"
 
 #include <errno.h>
-#include <math.h>
 #include <stdarg.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -24,6 +23,10 @@
 // Scripted keys the framework queues itself for a host that doesn't
 // (sample_host_desc::push_scripted_key NULL): a frame's worth and more.
 #define SAMPLE_MAX_QUEUED_KEYS 16
+// The most keys a desc lists that a host can be told are active.
+#define SAMPLE_MAX_KEYS 64
+// The longest --capture or --capture-selftest path the app keeps, with its NUL.
+#define SAMPLE_MAX_PATH 4096
 // Acquires with no back buffer in a row before a frame fails.
 #define SAMPLE_MAX_FAILED_ACQUIRES 100
 
@@ -33,6 +36,13 @@ struct sample_app {
 	void *user;
 	sample_host_desc host;
 	sample_options options;
+	// The paths options names, copied: argv is borrowed for
+	// sample_host_create alone.
+	char capture_path[SAMPLE_MAX_PATH];
+	char capture_selftest_path[SAMPLE_MAX_PATH];
+	// Bit i: the desc's key i acts in this run (its key_only_with met). Keys past
+	// SAMPLE_MAX_KEYS are never active.
+	uint64_t active_keys;
 
 	crgpu_instance instance;
 	crgpu_adapter adapter;
@@ -82,11 +92,6 @@ struct sample_app {
 	// Scripted keys queued by the framework (no host queue).
 	sample_key_event queued_keys[SAMPLE_MAX_QUEUED_KEYS];
 	uint32_t queued_key_count;
-
-	// The attitude's last yaw and pitch (radians), once one has come.
-	bool attitude_known;
-	float attitude_yaw;
-	float attitude_pitch;
 
 	// The step timer.
 	bool timer_started;
@@ -174,7 +179,9 @@ static void print_usage(const sample_desc *desc, const char *program) {
 				snprintf(name, sizeof(name), "-");
 			else
 				snprintf(name, sizeof(name), "0x%02X", (unsigned) key);
-			fprintf(stderr, "  %s%-18s %s\n", (binding->mod & SAMPLE_MOD_ALT) ? "Alt+" : "", name, binding->label ? binding->label : "");
+			const char *only_with = desc->key_only_with ? desc->key_only_with[i] : NULL;
+			fprintf(stderr, "  %s%-18s %s%s%s%s\n", (binding->mod & SAMPLE_MOD_ALT) ? "Alt+" : "", name, binding->label ? binding->label : "",
+			        only_with ? " (with " : "", only_with ? only_with : "", only_with ? ")" : "");
 		}
 	}
 }
@@ -227,7 +234,9 @@ static int parse_arguments(sample_app *app, report_target *target, int argc, cha
 		unsigned long number = 0;
 		if (strcmp(arg, "--help") == 0 || strcmp(arg, "-h") == 0) {
 			print_usage(app->desc, program);
-			report(target, "the usage was asked for");
+			// The reason for a host, not printed: the usage is the answer.
+			if (target && target->reason && target->reason_size > 0)
+				snprintf(target->reason, target->reason_size, "the usage was asked for");
 			return SAMPLE_EXIT_USAGE;
 		} else if (strcmp(arg, "--device") == 0) {
 			if (!parse_number(target, arg, value, 0, 63, &number))
@@ -317,6 +326,50 @@ bool sample_is_deterministic(const sample_app *app) {
 	return app->options.frame_limit != 0 || app->options.capture_path || app->options.resize_test;
 }
 const sample_options *sample_host_options(const sample_app *app) { return &app->options; }
+
+bool sample_host_key_active(const sample_app *app, uint32_t index) {
+	return index < app->desc->key_count && index < SAMPLE_MAX_KEYS && (app->active_keys >> index) & 1u;
+}
+
+// Whether argv (after argv[0]) holds `words`, space-separated, in a row.
+static bool arguments_hold(int argc, char **argv, const char *words) {
+	char word[64];
+	for (int start = 1; start < argc; ++start) {
+		const char *rest = words;
+		int i            = start;
+		bool all         = true;
+		while (*rest) {
+			while (*rest == ' ')
+				++rest;
+			if (!*rest)
+				break;
+			size_t length = 0;
+			while (rest[length] && rest[length] != ' ' && length + 1 < sizeof(word)) {
+				word[length] = rest[length];
+				++length;
+			}
+			word[length] = '\0';
+			rest += length;
+			if (i >= argc || strcmp(argv[i], word) != 0) {
+				all = false;
+				break;
+			}
+			++i;
+		}
+		if (all)
+			return true;
+	}
+	return false;
+}
+
+// The keys active with these arguments, a bit each.
+static uint64_t active_keys(const sample_desc *desc, int argc, char **argv) {
+	uint64_t active = 0;
+	for (uint32_t i = 0; i < desc->key_count && i < SAMPLE_MAX_KEYS; ++i)
+		if (!desc->key_only_with || !desc->key_only_with[i] || arguments_hold(argc, argv, desc->key_only_with[i]))
+			active |= (uint64_t) 1 << i;
+	return active;
+}
 const sample_desc *sample_host_sample_desc(const sample_app *app) { return app->desc; }
 
 void sample_set_title_detail(sample_app *app, const char *detail) {
@@ -688,31 +741,11 @@ void sample_host_pointer(sample_app *app, const sample_pointer_event *event) {
 		app->callbacks->mouse(app, app->user, event);
 }
 
-void sample_host_attitude(sample_app *app, const float q[4]) {
-	if (sample_is_deterministic(app))
+void sample_host_look(sample_app *app, float yaw, float pitch) {
+	if (sample_is_deterministic(app) || !app->callbacks->mouse || (yaw == 0.0f && pitch == 0.0f))
 		return;
-	// Yaw about +Y and pitch about +X of the quaternion (x, y, z, w).
-	const float x = q[0], y = q[1], z = q[2], w = q[3];
-	float sin_pitch = 2.0f * (w * x - y * z);
-	if (sin_pitch > 1.0f)
-		sin_pitch = 1.0f;
-	if (sin_pitch < -1.0f)
-		sin_pitch = -1.0f;
-	const float pitch = asinf(sin_pitch);
-	const float yaw   = atan2f(2.0f * (w * y + x * z), 1.0f - 2.0f * (x * x + y * y));
-	if (app->attitude_known && app->callbacks->mouse) {
-		float yaw_delta = yaw - app->attitude_yaw;
-		const float pi  = 3.14159265358979323846f;
-		if (yaw_delta > pi)
-			yaw_delta -= 2.0f * pi;
-		if (yaw_delta < -pi)
-			yaw_delta += 2.0f * pi;
-		const sample_pointer_event look = {.type = SAMPLE_POINTER_LOOK, .dx = yaw_delta, .dy = pitch - app->attitude_pitch};
-		app->callbacks->mouse(app, app->user, &look);
-	}
-	app->attitude_known = true;
-	app->attitude_yaw   = yaw;
-	app->attitude_pitch = pitch;
+	const sample_pointer_event look = {.type = SAMPLE_POINTER_LOOK, .dx = yaw, .dy = pitch};
+	app->callbacks->mouse(app, app->user, &look);
 }
 
 // ---------------------------------------------------------------------------
@@ -1159,9 +1192,15 @@ static int choose_adapter(sample_app *app, report_target *target, CRGPU_FEATURES
 	const crgpu_adapter *adapters = NULL;
 	uint32_t adapter_count        = 0;
 	CR_RESULT result              = crgpu_adapter_enumerate(app->instance, &adapters, &adapter_count);
-	if (CR_FAILED(result) || adapter_count == 0) {
-		report(target, "crgpu_adapter_enumerate: %s", CR_FAILED(result) ? cr_result_str(result) : "no adapter");
+	if (CR_FAILED(result)) {
+		report(target, "crgpu_adapter_enumerate: %s", cr_result_str(result));
 		return SAMPLE_EXIT_FAILURE;
+	}
+	// No GPU this build of Carrottus can use (on Metal, none in Metal 3's
+	// family: the iOS simulator's): refused, as a missing feature is.
+	if (adapter_count == 0) {
+		report(target, "no GPU here that Carrottus can use (crgpu_adapter_enumerate lists none)");
+		return SAMPLE_EXIT_FEATURE_MISSING;
 	}
 	const uint32_t device_index = app->options.device_index;
 	if (device_index != UINT32_MAX && device_index >= adapter_count) {
@@ -1372,6 +1411,7 @@ static int start_app(sample_entry_fn entry_fn, report_target *target, int argc, 
 		free(app);
 		return exit_code;
 	}
+	app->active_keys = active_keys(entry.desc, argc, argv);
 	*out_app = app;
 	return SAMPLE_EXIT_SUCCESS;
 }
@@ -1390,6 +1430,44 @@ int sample_host_parse(sample_entry_fn entry_fn, int argc, char **argv, sample_op
 	return SAMPLE_EXIT_SUCCESS;
 }
 
+int sample_host_check(sample_entry_fn entry_fn, const sample_host_desc *host, char *reason, size_t reason_size) {
+	report_target target = {reason, reason_size};
+	if (reason && reason_size > 0)
+		reason[0] = '\0';
+	char *argv[1]       = {"sample"};
+	sample_app *app     = NULL;
+	int exit_code       = start_app(entry_fn, &target, 1, argv, &app);
+	if (exit_code != SAMPLE_EXIT_SUCCESS)
+		return exit_code;
+	app->host     = *host;
+	app->headless = !host->create_surface && !host->window_handle;
+	if ((app->desc->needs & ~host->has) & SAMPLE_HOST_NEEDS_FULLSCREEN) {
+		report(&target, "the sample needs a window that goes full screen, which this host hasn't");
+		exit_code = SAMPLE_EXIT_FEATURE_MISSING;
+	}
+	const CR_ALLOCATOR gpu_allocator = cr_allocator_system();
+	if (exit_code == SAMPLE_EXIT_SUCCESS) {
+		const crgpu_instance_desc instance_desc = {
+		    .base             = {CR_STRUCT_TYPE_GPU_INSTANCE_DESC, NULL},
+		    .allocator        = &gpu_allocator,
+		    .application_name    = app->desc->name,
+		    .application_version = 1,
+		    .engine_name         = "CrGPUSamples",
+		    .engine_version      = 1,
+		};
+		const CR_RESULT result = crgpu_instance_create(&instance_desc, &app->instance);
+		if (CR_FAILED(result)) {
+			report(&target, "crgpu_instance_create failed: %s", cr_result_str(result));
+			exit_code = SAMPLE_EXIT_FAILURE;
+		}
+	}
+	if (exit_code == SAMPLE_EXIT_SUCCESS)
+		exit_code = choose_adapter(app, &target, app->desc->required_features | (app->headless ? 0 : CRGPU_FEATURE_PRESENT));
+	crgpu_instance_destroy(app->instance);
+	free(app);
+	return exit_code;
+}
+
 int sample_host_create(sample_entry_fn entry_fn, const sample_host_desc *host, int argc, char **argv, sample_app **out_app, char *reason,
                        size_t reason_size) {
 	*out_app = NULL;
@@ -1402,6 +1480,21 @@ int sample_host_create(sample_entry_fn entry_fn, const sample_host_desc *host, i
 	int exit_code   = start_app(entry_fn, target, argc, argv, &app);
 	if (exit_code != SAMPLE_EXIT_SUCCESS)
 		return exit_code;
+	// The paths the options name, copied out of argv.
+	const char *paths[2]  = {app->options.capture_path, app->options.capture_selftest_path};
+	char *copies[2]       = {app->capture_path, app->capture_selftest_path};
+	const char **kept[2]  = {&app->options.capture_path, &app->options.capture_selftest_path};
+	for (int i = 0; i < 2; ++i) {
+		if (!paths[i])
+			continue;
+		if (strlen(paths[i]) >= SAMPLE_MAX_PATH) {
+			report(target, "%s: a path of %d bytes at most", i == 0 ? "--capture" : "--capture-selftest", SAMPLE_MAX_PATH - 1);
+			free(app);
+			return SAMPLE_EXIT_USAGE;
+		}
+		strcpy(copies[i], paths[i]);
+		*kept[i] = copies[i];
+	}
 	app->host             = *host;
 	app->host.file_folder = NULL; // copied below, not kept
 	app->headless         = !host->create_surface && !host->window_handle;
