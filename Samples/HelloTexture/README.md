@@ -12,10 +12,13 @@ A texture uploaded once through a staging buffer laid out as
 `crgpu_image_get_buffer_copy_size` says (D3D12's rows are 256-byte
 aligned, Vulkan's and Metal's are not), copied with
 `crgpu_command_list_copy_buffer_to_image`, moved to a shader-readable
-layout, and its view and a sampler bound through a descriptor set.
+layout, and its view bound through a descriptor set whose layout holds
+the original's static sampler as its own: an immutable sampler (card S90),
+point filtered and clamped to a transparent black border.
 
 Carrottus calls, beside the framework's and HelloConstBuffers':
-`crgpu_image_create`, `crgpu_image_view_create`, `crgpu_sampler_create`,
+`crgpu_image_create`, `crgpu_image_view_create`,
+`crgpu_descriptor_set_layout_immutable_samplers_desc` on the layout,
 `crgpu_image_get_buffer_copy_size`, `crgpu_command_list_copy_buffer_to_image`,
 `crgpu_command_list_image_barrier`.
 
@@ -24,17 +27,13 @@ were placeholders until it needed them (`../../RUNS.md`).
 
 ## Deviations
 
-- **No static sampler** (a Carrottus gap: immutable samplers, card S7,
-  decided, not built). A `crgpu_sampler` is bound like any descriptor:
-  the same picture, not the same zero-descriptor cost.
 - **A sampled image and a sampler instead of one combined image sampler**,
   the split idiom DynamicIndexing uses. Combined image samplers work on
   every backend since 2026-10-22, so the sample may go back to the
   original's (`../../SAMPLES_TODO.md`); not a gap any more.
-- **Clamp to edge instead of clamp to border** with a transparent black
-  border (a Carrottus gap: `crgpu_sampler_desc` has no border colour).
-  The triangle's coordinates never leave [0, 1], so the picture is the
-  same.
+
+The static sampler and its transparent black border, gaps until card S90
+(built 2026-12-19), are the original's now.
 
 ## Reference
 

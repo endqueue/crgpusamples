@@ -8,21 +8,16 @@
 //
 // What it shows: a texture uploaded once through a staging buffer laid out
 // as crgpu_image_get_buffer_copy_size says (D3D12's rows are 256-byte
-// aligned, Vulkan's and Metal's are not), its view and a sampler bound
-// through a descriptor set.
+// aligned, Vulkan's and Metal's are not), its view bound through a
+// descriptor set, and the original's static sampler as the set layout's
+// own (an immutable sampler, card S90): point filtered, clamped to a
+// transparent black border, never written into the set.
 //
-// Three deviations from the original:
-// - No static sampler. Carrottus GPU has no equivalent of D3D12's
-//   D3D12_STATIC_SAMPLER_DESC or Vulkan's immutable samplers yet (a gap),
-//   so this is a crgpu_sampler bound like any descriptor: the same picture
-//   for a sampler that never changes, not the same zero-descriptor cost.
-// - A SAMPLED_IMAGE and a SAMPLER descriptor instead of one combined image
-//   sampler, the split texture2D and sampler idiom DynamicIndexing uses.
-//   (Combined image samplers work on every backend since 2026-10-22; the
-//   sample may go back to the original's: SAMPLES_TODO.md.)
-// - CLAMP_TO_EDGE instead of the original's CLAMP_TO_BORDER with a
-//   transparent black border: crgpu_sampler_desc has no border colour (a
-//   gap). The triangle's UVs never leave [0, 1], so the picture is the same.
+// One deviation from the original: a SAMPLED_IMAGE and a SAMPLER
+// descriptor instead of one combined image sampler, the split texture2D
+// and sampler idiom DynamicIndexing uses. (Combined image samplers work on
+// every backend since 2026-10-22; the sample may go back to the original's:
+// SAMPLES_TODO.md.)
 //
 
 #include <stddef.h>
@@ -50,7 +45,6 @@ typedef struct HelloTexture {
 	crgpu_vertex_buffer_binding vertex_binding;
 	crgpu_image texture;
 	crgpu_image_view texture_view;
-	crgpu_sampler sampler;
 	crgpu_descriptor_set_layout set_layout;
 	crgpu_descriptor_pool descriptor_pool;
 	crgpu_descriptor_set texture_set;
@@ -232,28 +226,34 @@ static bool hello_init(sample_app *app, void *user) {
 		fprintf(stderr, "crgpu_image_view_create: %s\n", cr_result_str(result));
 		return false;
 	}
+	// The original's static sampler (D3D12_FILTER_MIN_MAG_MIP_POINT,
+	// D3D12_TEXTURE_ADDRESS_MODE_BORDER, a transparent black border), as
+	// binding 1's own: the layout makes it and keeps it, and no set is
+	// written with it.
 	const crgpu_sampler_desc sampler_desc = {
 	    .base           = {CR_STRUCT_TYPE_GPU_SAMPLER_DESC, NULL},
 	    .mag_filter     = CRGPU_FILTER_NEAREST,
 	    .min_filter     = CRGPU_FILTER_NEAREST,
 	    .mipmap_filter  = CRGPU_FILTER_NEAREST,
-	    .address_mode_u = CRGPU_ADDRESS_MODE_CLAMP_TO_EDGE,
-	    .address_mode_v = CRGPU_ADDRESS_MODE_CLAMP_TO_EDGE,
-	    .address_mode_w = CRGPU_ADDRESS_MODE_CLAMP_TO_EDGE,
+	    .address_mode_u = CRGPU_ADDRESS_MODE_CLAMP_TO_BORDER,
+	    .address_mode_v = CRGPU_ADDRESS_MODE_CLAMP_TO_BORDER,
+	    .address_mode_w = CRGPU_ADDRESS_MODE_CLAMP_TO_BORDER,
 	    .max_lod        = 0.0f,
 	    .max_anisotropy = 1.0f,
+	    .border_color   = CRGPU_BORDER_COLOR_TRANSPARENT_BLACK,
 	};
-	result = crgpu_sampler_create(device, &sampler_desc, &s->sampler);
-	if (CR_FAILED(result)) {
-		fprintf(stderr, "crgpu_sampler_create: %s\n", cr_result_str(result));
-		return false;
-	}
+	const crgpu_immutable_sampler_binding immutable_sampler = {.binding = 1, .samplers = &sampler_desc};
+	const crgpu_descriptor_set_layout_immutable_samplers_desc immutable_samplers = {
+	    .base        = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_SET_LAYOUT_IMMUTABLE_SAMPLERS_DESC, NULL},
+	    .entry_count = 1,
+	    .entries     = &immutable_sampler,
+	};
 
 	// The texture at binding 0 and its sampler at binding 1, read by the
 	// fragment stage only. Written once: nothing in it changes a frame, so
 	// one set serves every frame in flight.
 	const crgpu_descriptor_set_layout_desc set_layout_desc = {
-	    .base = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_SET_LAYOUT_DESC, NULL},
+	    .base = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_SET_LAYOUT_DESC, &immutable_samplers.base},
 	    .bindings =
 	        {
 	            {.binding = 0, .descriptor_type = CRGPU_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .count = 1, .stage_flags = CRGPU_SHADER_STAGE_FRAGMENT},
@@ -269,6 +269,8 @@ static bool hello_init(sample_app *app, void *user) {
 	const crgpu_descriptor_pool_desc pool_desc = {
 	    .base     = {CR_STRUCT_TYPE_GPU_DESCRIPTOR_POOL_DESC, NULL},
 	    .max_sets = 1,
+	    // The immutable sampler's descriptor still counts on Vulkan
+	    // (crgpu.h), so the pool is sized as for a written one.
 	    .pool_sizes =
 	        {
 	            {.descriptor_type = CRGPU_DESCRIPTOR_TYPE_SAMPLED_IMAGE, .count = 1},
@@ -296,25 +298,16 @@ static bool hello_init(sample_app *app, void *user) {
 	    .image_view   = s->texture_view,
 	    .image_layout = CRGPU_IMAGE_LAYOUT_SHADER_READ_ONLY,
 	};
-	const crgpu_write_descriptor_set texture_writes[2] = {
-	    {
-	        .base             = {CR_STRUCT_TYPE_GPU_WRITE_DESCRIPTOR_SET, NULL},
-	        .dst_set          = s->texture_set,
-	        .dst_binding      = 0,
-	        .descriptor_count = 1,
-	        .descriptor_type  = CRGPU_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
-	        .image_info       = &texture_image_info,
-	    },
-	    {
-	        .base             = {CR_STRUCT_TYPE_GPU_WRITE_DESCRIPTOR_SET, NULL},
-	        .dst_set          = s->texture_set,
-	        .dst_binding      = 1,
-	        .descriptor_count = 1,
-	        .descriptor_type  = CRGPU_DESCRIPTOR_TYPE_SAMPLER,
-	        .sampler          = s->sampler,
-	    },
+	// The texture only: the sampler is the layout's.
+	const crgpu_write_descriptor_set texture_write = {
+	    .base             = {CR_STRUCT_TYPE_GPU_WRITE_DESCRIPTOR_SET, NULL},
+	    .dst_set          = s->texture_set,
+	    .dst_binding      = 0,
+	    .descriptor_count = 1,
+	    .descriptor_type  = CRGPU_DESCRIPTOR_TYPE_SAMPLED_IMAGE,
+	    .image_info       = &texture_image_info,
 	};
-	crgpu_device_update_descriptor_sets(device, texture_writes, 2);
+	crgpu_device_update_descriptor_sets(device, &texture_write, 1);
 
 	s->vertex_module   = sample_create_shader_module(app, &texture_vert_shader, CRGPU_SHADER_STAGE_VERTEX, 0, 0, 0);
 	s->fragment_module = sample_create_shader_module(app, &texture_frag_shader, CRGPU_SHADER_STAGE_FRAGMENT, 0, 0, 0);
@@ -400,7 +393,6 @@ static void hello_destroy(sample_app *app, void *user) {
 	crgpu_shader_module_destroy(s->vertex_module);
 	crgpu_descriptor_pool_destroy(s->descriptor_pool);
 	crgpu_descriptor_set_layout_destroy(s->set_layout);
-	crgpu_sampler_destroy(s->sampler);
 	crgpu_image_view_destroy(s->texture_view);
 	crgpu_image_destroy(s->texture);
 	crgpu_buffer_destroy(s->vertex_buffer);

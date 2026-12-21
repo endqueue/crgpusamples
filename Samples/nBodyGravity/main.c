@@ -213,9 +213,16 @@ static bool create_particles(sample_app *app, NBody *s) {
 	}
 	free(data);
 	static const char *const names[2] = {"particles 0", "particles 1"};
+	// Filled and drawn on the direct queue, stepped on the compute queue:
+	// shared between the two kinds (card S94). Where the adapter's direct
+	// and compute queues are one family, this costs nothing.
+	const crgpu_resource_queue_kinds_desc shared = {
+	    .base  = {CR_STRUCT_TYPE_GPU_RESOURCE_QUEUE_KINDS_DESC, NULL},
+	    .kinds = CRGPU_QUEUE_KIND_DIRECT | CRGPU_QUEUE_KIND_COMPUTE,
+	};
 	for (uint32_t i = 0; i < 2 && (result == CR_SUCCESS); ++i) {
 		const crgpu_buffer_desc desc = {
-		    .base        = {CR_STRUCT_TYPE_GPU_BUFFER_DESC, NULL},
+		    .base        = {CR_STRUCT_TYPE_GPU_BUFFER_DESC, &shared.base},
 		    .usage       = CRGPU_BUFFER_USAGE_STORAGE | CRGPU_BUFFER_USAGE_VERTEX | CRGPU_BUFFER_USAGE_TRANSFER_DST,
 		    .memory_kind = CRGPU_MEMORY_KIND_DEVICE,
 		    .size        = size,

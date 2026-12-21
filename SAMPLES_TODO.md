@@ -134,11 +134,11 @@ passes).
 | HelloBundles | the smallest bundle | `CRGPU_EXT_BUNDLES` | ported 2026-12-01 |
 | D3D12Fullscreen | resize, fullscreen, minimise | swap chain recreation, present scaling, a lost surface. Exclusive fullscreen is DXGI's alone: borderless here | ported 2026-12-01 (Fullscreen) |
 | D3D12Multithreading | command lists recorded on threads | one allocator and list per thread, one submit; the caller's threads ("Threading") | ported 2026-12-01 |
-| D3D12nBodyGravity | async compute beside graphics | `CRGPU_QUEUE_KIND_COMPUTE`, cross-queue semaphores, buffer barriers | ported 2026-12-01; resources across queues: draft S94 |
+| D3D12nBodyGravity | async compute beside graphics | `CRGPU_QUEUE_KIND_COMPUTE`, cross-queue semaphores, buffer barriers | ported 2026-12-01; its particle buffers shared DIRECT and COMPUTE by `crgpu_resource_queue_kinds_desc` (card S94, built 2026-12-20) |
 | D3D12AsyncCommands | D3D12's batched copy and clear calls | none | read 2026-12-01: out of scope (below) |
-| MeshletCull | task (amplification) shaders culling meshlets | `CRGPU_SHADER_STAGE_TASK`, which `crgpu.h` says no caller uses yet | waits on draft S93 (task shaders) |
+| MeshletCull | task (amplification) shaders culling meshlets | `CRGPU_FEATURE_TASK_SHADING`, `task_module` and its payload desc | task shaders built 2026-12-20 (card S93, Vulkan run); the port owed, a session of its own |
 | MeshletInstancing | instanced meshlets | mesh shading | ported 2026-12-01 |
-| DynamicLOD | LOD chosen by the task shader | task and mesh shading | waits on draft S93 (task shaders) |
+| DynamicLOD | LOD chosen by the task shader | task and mesh shading | task shaders built 2026-12-20 (card S93, Vulkan run); the port owed, a session of its own |
 | D3D12RaytracingRealTimeDenoisedAmbientOcclusion | RTAO and a denoiser | ray queries suffice for AO rays; a large port | not started (M5) |
 
 **Needs Carrottus first (about 14): each a Carrottus card and an approved
@@ -181,7 +181,13 @@ Each deviation in the README that is a Carrottus gap, not a choice:
   its picture then changes (the bounds window over the background, as the
   original's), and a new reference is looked at and copied in by hand.
 - **No static samplers, no border colour:** HelloTexture (and Fullscreen's
-  clamp). *Drafted 2026-12-01: card S90.*
+  clamp). *Drafted 2026-12-01: card S90. Built in carrottus 2026-12-19
+  (`../prompts/owed_builds_13_s90_record.md`):* HelloTexture's sampler is
+  the original's static one since, an immutable sampler clamped to a
+  transparent black border, its two deviations gone. **Owed:** Fullscreen's
+  post pass, whose original static sampler has a border (its deviation in
+  `Samples/Fullscreen/main.c`): the same change, its picture looked at
+  against the original's letterbox first (its reference may change).
 - **No combined image sampler on Metal:** HelloTexture splits them.
   *Stale: fixed in carrottus since 2026-10-22; HelloTexture may go back to
   the original's combined image sampler (not done: its picture is the
@@ -192,7 +198,9 @@ Each deviation in the README that is a Carrottus gap, not a choice:
 - **No bindless and no bundles on Metal** (argument buffers in a heap;
   indirect command buffers): DynamicIndexing and Bundles don't build there.
 - **No memory budget:** Heaps can't show the original's figure.
-  *Drafted 2026-12-01: card S92.*
+  *Drafted 2026-12-01: card S92. Built in carrottus 2026-12-20
+  (`crgpu_device_get_memory_budget()`, Vulkan run here): the Residency
+  sample (M4) and Heaps' figure on it are owed, a session of their own.*
 - **Decided, never built:** MSAA and resolve (card A4), stencil state
   (A5), read-only depth layouts (A11), dynamic uniform offsets (A3).
   *Built on Linux 2026-11-30 and 12-01 (carrottus 0.7.0; crgpusamples 01,
@@ -206,7 +214,8 @@ Each deviation in the README that is a Carrottus gap, not a choice:
   of decoding it on the CPU. *Done 2026-11-30: BC1 where reported, the
   CPU decode kept for an adapter without it.*
 - **Found by the 2026-11-30 to 12-01 run, drafted:** a resource used on
-  two queue kinds (S94), the swap chain's frames in flight and present
+  two queue kinds (S94; built 2026-12-20, nBodyGravity's particle buffers
+  take it), the swap chain's frames in flight and present
   modes (S95), a buffer's largest range and const input arrays (S96).
 - **Draws and dispatches return a result** (cards S55 and S56, built
   2026-12-19 on the Fedora desktop): every sample reads it through the
@@ -299,9 +308,10 @@ Where Microsoft's samples are ahead, sample for sample:
   hold 3 instances where the original's hold up to 9. Taking it found
   MeshletRender dispatching the dragon's 2,262 meshlets at once, past that
   rule: fixed in the sample, the picture unchanged.
-- **MeshletCull and DynamicLOD wait on task shaders**: Carrottus GPU's Vulkan
-  device turns `taskShader` off and `CRGPU_FEATURE_MESH_SHADING` names
-  `meshShader` alone, so they wait on Part 7's task shader draft.
+- **MeshletCull and DynamicLOD are owed**: task shaders (card S93) were
+  built 2026-12-20 (`CRGPU_FEATURE_TASK_SHADING`, `taskShader` enabled
+  with it; `../carrottus/CRGPU_DEVICE_TODO.md`, S93's entry), so the two
+  ports wait only on a session of their own.
 
 ### Found taking the references (2026-11-30)
 

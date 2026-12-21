@@ -15,6 +15,12 @@ queue that draws them.
   `COMPUTE` command lists recorded and submitted to it.
 - **Two particle buffers, ping-ponged:** each step reads one and writes the
   other; the frames draw the one written last.
+- **Shared between the two kinds of queue:** both particle buffers are
+  created with a `crgpu_resource_queue_kinds_desc` naming DIRECT and
+  COMPUTE (card S94): on Vulkan they are `VK_SHARING_MODE_CONCURRENT` where
+  the two kinds come from different families (RADV's), with no ownership
+  transfer; without it their contents on the second queue would be
+  undefined there.
 - **Synchronization across queues, two ways:**
   - Interactive, the original's form: a thread of the sample's own
     (`SDL_CreateThread`) steps the simulation as fast as the GPU takes it,
