@@ -4,3 +4,6 @@
 gpuav 10	# measured 0.34 s
 sync 10	# measured 0.25 s
 validation 10	# measured 0.24 s
+# Metal: the same rule, Apple M5 Pro, macOS 27.0.1, 300 frames, 2026-12-24.
+api 10	# measured 2.81 s
+shader 10	# measured 2.75 s

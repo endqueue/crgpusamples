@@ -15,7 +15,9 @@
 #   ends the run with a non-zero exit, its log kept): api
 #   (MTL_DEBUG_LAYER) and shader (that and MTL_SHADER_VALIDATION). There
 #   is no layer log to read, no Wayland display or session lock to check
-#   (a hidden window still exits 3), and no kernel log of GPU resets.
+#   (a hidden window still exits 3), and no kernel log of GPU resets. The
+#   samples CMakeLists.txt leaves out on Metal (Bundles, HelloBundles,
+#   DynamicIndexing) are "refused", not built.
 #
 # A run fails on: any layer message (Vulkan; GPU-AV's notices of its own
 # settings excepted, Tools/gpuav_allow.txt), the layer not loaded, a non-zero exit
@@ -215,6 +217,15 @@ for line in "${selected[@]}"; do
 	echo "== adapter $index: $description ($key, $kind)"
 	for sample in "${samples[@]}"; do
 		exe="$build/Samples/$sample/Debug/$sample"
+		# On Metal, CMakeLists.txt leaves out the samples on extensions
+		# Metal lacks (CRGPU_EXT_BUNDLES, CRGPU_EXT_BINDLESS): no
+		# executable after the build is "not built", never a failure.
+		# Elsewhere every sample builds, and a missing one fails below.
+		if [ "$backend" = metal ] && [ ! -e "$exe" ]; then
+			printf '%-8s %s: not built for %s (CMakeLists.txt leaves it out)\n' "REFUSED" "$sample" "$preset"
+			refused=$((refused + 1))
+			continue
+		fi
 		needs=""
 		[ -f "Samples/$sample/features.txt" ] && needs="$(grep -v '^#' "Samples/$sample/features.txt" | tr '\n' ' ')"
 		expected=1
